@@ -6,6 +6,10 @@
 #
 # Existing LXC/VM (Debian template, etc.):
 #   MODE=existing bash -c "$(curl -fsSL .../install/proxmox/install.sh)"
+#
+# Simple / Default Install is the default (generated secrets, no extra prompts).
+# Advanced guided prompts: Advanced Install on the Proxmox menu, or ADVANCED=yes.
+# Full migrate/build logs: VERBOSE=yes
 
 set -euo pipefail
 
@@ -25,6 +29,6 @@ fi
 
 FUNCTIONS_FILE_PATH="$(curl -fsSL "${CORE_URL}/lxc/install.func")"
 export FUNCTIONS_FILE_PATH
-export BRANCH REPO_RAW
+export BRANCH REPO_RAW VERBOSE ADVANCED MODE
 export COMMUNITY_SCRIPTS_CORE_URL="$CORE_URL"
 bash -c "$(curl -fsSL "${PLATFORM_RAW}/install/heffshop-install.sh")"

@@ -7,6 +7,58 @@ if ! declare -F msg_ok >/dev/null 2>&1; then
   msg_error() { echo "[!!] $*" >&2; }
 fi
 
+verbose_enabled() {
+  case "${VERBOSE:-no}" in
+    yes | YES | true | TRUE | 1 | on | ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Hide line-by-line command output unless VERBOSE is on. Heartbeats keep the
+# community-scripts spinner from looking stuck. On failure, print the log tail.
+run_logged() {
+  local label=$1
+  local interval=$2
+  shift 2
+  if [[ "${1:-}" == "--" ]]; then
+    shift
+  fi
+  if verbose_enabled; then
+    "$@"
+    return
+  fi
+
+  local log pid rc=0 elapsed=0 line
+  log="$(mktemp "${TMPDIR:-/tmp}/heffshop-run.XXXXXX")"
+  "$@" >"$log" 2>&1 &
+  pid=$!
+
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    elapsed=$((elapsed + 1))
+    ((elapsed % interval == 0)) || continue
+    kill -0 "$pid" 2>/dev/null || break
+    line="$(
+      tr '\r' '\n' <"$log" 2>/dev/null \
+        | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' \
+        | grep -E '[[:alnum:]]' \
+        | tail -1 \
+        | cut -c1-100 || true
+    )" || true
+    printf '\n[..] %s… %dm%02ds%s\n' \
+      "$label" "$((elapsed / 60))" "$((elapsed % 60))" \
+      "${line:+ — ${line}}" >&2
+  done
+
+  wait "$pid" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    msg_error "${label} failed — last log lines:"
+    tail -n 50 "$log" >&2 || true
+  fi
+  rm -f "$log"
+  return "$rc"
+}
+
 ensure_service_user() {
   local user="${SERVICE_USER:-heffshop}"
   local uid="${SERVICE_UID:-10001}"
@@ -311,7 +363,11 @@ ensure_rsa_key() {
   local rsa_path="${SECRETS_DIR}/rsa.pem"
   mkdir -p "$SECRETS_DIR"
   if [[ ! -f "$rsa_path" ]]; then
-    openssl genrsa -out "$rsa_path" 4096
+    if verbose_enabled; then
+      openssl genrsa -out "$rsa_path" 4096
+    else
+      openssl genrsa -out "$rsa_path" 4096 >/dev/null 2>&1
+    fi
     msg_ok "Generated Saleor RSA private key"
   else
     msg_ok "Reusing existing Saleor RSA private key"
@@ -363,7 +419,8 @@ wait_for_api() {
 
 run_migrate() {
   msg_info "Applying Saleor migrations"
-  compose run --rm --no-deps api python3 manage.py migrate --noinput
+  run_logged "applying migrations" 5 -- \
+    compose run --rm --no-deps -T api python3 manage.py migrate --noinput
   msg_ok "Migrations applied"
 }
 
@@ -372,7 +429,7 @@ ensure_superuser() {
   local password="${ADMIN_PASSWORD:-}"
   [[ -n "$email" && -n "$password" ]] || return 0
   msg_info "Ensuring dashboard superuser ${email}"
-  compose run --rm --no-deps \
+  compose run --rm --no-deps -T \
     -e DJANGO_SUPERUSER_EMAIL="$email" \
     -e DJANGO_SUPERUSER_PASSWORD="$password" \
     api python3 manage.py createsuperuser --noinput >/dev/null 2>&1 || true
@@ -382,7 +439,8 @@ ensure_superuser() {
 maybe_populatedb() {
   if [[ "${POPULATE_DB:-no}" == "yes" ]]; then
     msg_info "Loading Saleor example data (POPULATE_DB=yes)"
-    compose run --rm --no-deps api python3 manage.py populatedb --noinput || true
+    run_logged "loading example data" 5 -- \
+      compose run --rm --no-deps -T api python3 manage.py populatedb --noinput || true
     msg_ok "Example data loaded"
   fi
 }
@@ -391,44 +449,20 @@ compose_build_storefront() {
   export DOCKER_BUILDKIT=1
   export COMPOSE_DOCKER_CLI_BUILD=1
   local interval="${BUILD_HEARTBEAT_SECS:-20}"
-  local -a build_cmd=(
-    "$CONTAINER_BIN" compose -f docker-compose.yml --env-file .env.production build "$@" storefront
-  )
-
-  if [[ "${VERBOSE:-no}" == "yes" ]]; then
-    "${build_cmd[@]}"
-    return
+  local progress=quiet
+  if verbose_enabled; then
+    progress=plain
+  else
+    # BuildKit writes progress to /dev/tty unless this is quiet.
+    export BUILDKIT_PROGRESS=quiet
   fi
-
-  local log pid rc=0 elapsed=0 line
-  log="$(mktemp "${TMPDIR:-/tmp}/compose-build.XXXXXX")"
-  "${build_cmd[@]}" >"$log" 2>&1 &
-  pid=$!
-
-  while kill -0 "$pid" 2>/dev/null; do
-    sleep 1
-    elapsed=$((elapsed + 1))
-    ((elapsed % interval == 0)) || continue
-    kill -0 "$pid" 2>/dev/null || break
-    line="$(
-      tr '\r' '\n' <"$log" 2>/dev/null \
-        | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' \
-        | grep -E '[[:alnum:]]' \
-        | tail -1 \
-        | cut -c1-100 || true
-    )" || true
-    printf '\n[..] still building storefront… %dm%02ds%s\n' \
-      "$((elapsed / 60))" "$((elapsed % 60))" \
-      "${line:+ — ${line}}" >&2
-  done
-
-  wait "$pid" || rc=$?
-  if [[ $rc -ne 0 ]]; then
-    echo "[!!] storefront build failed — last log lines:" >&2
-    tail -n 50 "$log" >&2 || true
+  local -a build_cmd=("$CONTAINER_BIN" compose)
+  if [[ "$CONTAINER_BIN" == docker ]]; then
+    build_cmd+=(--progress "$progress")
   fi
-  rm -f "$log"
-  return "$rc"
+  build_cmd+=(-f docker-compose.yml --env-file .env.production build "$@" storefront)
+
+  run_logged "building storefront" "$interval" -- "${build_cmd[@]}"
 }
 
 install_systemd() {
@@ -556,7 +590,8 @@ cleanup_project_docker() {
 
 bring_up_backend() {
   msg_info "Pulling Saleor images"
-  compose pull api worker dashboard db cache mailpit health postgres-exporter otel-collector node-exporter
+  run_logged "pulling images" 10 -- \
+    compose pull api worker dashboard db cache mailpit health postgres-exporter otel-collector node-exporter
   msg_ok "Images pulled"
   msg_info "Starting database and cache"
   compose up -d db cache mailpit

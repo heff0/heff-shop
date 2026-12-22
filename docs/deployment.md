@@ -10,11 +10,21 @@ On the Proxmox host:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-shop/main/install/proxmox/install.sh)"
 ```
 
+Simple / Default Install is the one-liner default. It accepts documented defaults, generates secrets, and does not prompt for settings that already have a default. On the Proxmox host, choose **Default Install** or **Advanced Install** in the community-scripts menu. Advanced Install, or `ADVANCED=yes` in an existing CT, runs the longer guided prompts.
+
+Default install hides database migrations and the storefront image build and shows progress. Full line-by-line logs:
+
+```bash
+VERBOSE=yes bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-shop/main/install/proxmox/install.sh)"
+```
+
 ## Update
 
 ```bash
 heffshop --update
 ```
+
+`heffshop --update` uses the same quiet progress for migrations and the storefront rebuild. Full logs: `heffshop --update --verbose` or `VERBOSE=yes heffshop --update`.
 
 CI on `main` bumps Saleor submodule pointers from upstream. After that lands, run `heffshop --update` (or enable `heffshop --autoupdate enable`) so the CT checks out the new pins, refreshes image tags from `saleor-platform`, migrates, and rebuilds the storefront. Submodule **contents** are not edited in this repo.
 

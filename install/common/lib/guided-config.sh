@@ -3,6 +3,11 @@
 #
 # community-scripts msg_info leaves a spinner up until msg_ok. Stop it before
 # every interactive prompt so the modal cannot clip over whiptail.
+#
+# Default / simple path matches community-scripts Default Install:
+# MODE=default (or unset) accepts defaults, generates secrets, and asks nothing
+# that already has a default. MODE=advanced (Advanced Install) or ADVANCED=yes
+# keeps the longer guided prompts. UNATTENDED=yes always takes the simple path.
 
 _before_prompt() {
   if declare -f stop_spinner >/dev/null 2>&1; then
@@ -84,18 +89,36 @@ ensure_public_urls() {
   export PUBLIC_STOREFRONT_URL PUBLIC_API_URL PUBLIC_DASHBOARD_URL SALEOR_GRAPHQL_URL
 }
 
-guided_config() {
-  if [[ "${UNATTENDED:-}" == "yes" ]]; then
-    msg_info "Using unattended defaults (UNATTENDED=yes)"
-    [[ -z "${POSTGRES_PASSWORD:-}" ]] && POSTGRES_PASSWORD="$(random_alnum 20)"
-    [[ -z "${ADMIN_PASSWORD:-}" ]] && ADMIN_PASSWORD="$(random_alnum 20)"
-    ensure_admin_email
-    ensure_public_urls
-    msg_ok "Defaults loaded"
-    _after_guided
-    return 0
-  fi
+# True when the operator asked for the longer guided prompts.
+advanced_shop_config() {
+  case "${ADVANCED:-}" in
+    yes | YES | true | TRUE | 1 | on | ON) return 0 ;;
+  esac
+  [[ "${MODE:-}" == "advanced" || "${METHOD:-}" == "advanced" ]]
+}
 
+apply_simple_defaults() {
+  [[ -z "${POSTGRES_PASSWORD:-}" ]] && POSTGRES_PASSWORD="$(random_alnum 20)"
+  [[ -z "${ADMIN_PASSWORD:-}" ]] && ADMIN_PASSWORD="$(random_alnum 20)"
+  [[ -z "${SECRET_KEY:-}" ]] && SECRET_KEY="$(random_alnum 50)"
+  ensure_admin_email
+  if declare -f ensure_graphql_url >/dev/null 2>&1; then
+    ensure_graphql_url
+  else
+    ensure_public_urls
+  fi
+  export POSTGRES_PASSWORD ADMIN_PASSWORD SECRET_KEY ADMIN_EMAIL
+}
+
+guided_config_simple() {
+  local reason=${1:-"simple defaults"}
+  msg_info "Using ${reason} — generated secrets, no extra prompts"
+  apply_simple_defaults
+  msg_ok "Defaults loaded (passwords stored in .env.production)"
+  _after_guided
+}
+
+guided_config_advanced() {
   msg_info "Guided setup — repository"
   REPO="$(prompt_input "Repository" "Git clone URL:" "$REPO")"
   BRANCH="$(prompt_input "Branch" "Git branch to deploy:" "$BRANCH")"
@@ -140,4 +163,18 @@ guided_config() {
   [[ -z "$ADMIN_PASSWORD" ]] && ADMIN_PASSWORD="$admin_default"
   msg_ok "Admin settings saved"
   _after_guided
+}
+
+guided_config() {
+  if [[ "${UNATTENDED:-}" == "yes" ]]; then
+    guided_config_simple "unattended defaults (UNATTENDED=yes)"
+    return 0
+  fi
+
+  if advanced_shop_config; then
+    guided_config_advanced
+    return 0
+  fi
+
+  guided_config_simple "simple defaults (Default Install)"
 }

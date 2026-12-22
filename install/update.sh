@@ -4,6 +4,7 @@
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-shop/main/install/update.sh)"
 #
 # Prefer on-host: heffshop --update
+# Verbose migrate/build logs: heffshop --update --verbose  or  VERBOSE=yes
 
 set -euo pipefail
 
