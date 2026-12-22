@@ -58,7 +58,7 @@ Optional aggregate: `GET /healthz` on `:9080`.
 
 ## Backups
 
-1. **Database dumps** on this CT: `heffshop-dump.timer` runs `install/common/bin/dump-db` (default `03:15` UTC). Files land in `DUMP_DIR` (default `/var/backups/heffshop`). Change `DUMP_DIR` in `install/common/backups.env` when storage is named. Manual: `heffshop --dump`.
+1. **Database dumps** on this CT: `heffshop-dump.timer` runs `install/common/bin/dump-db` (default `03:15` UTC). Files land in `DUMP_DIR` (default `/var/backups/heffshop`). Change `DUMP_DIR`, `DUMP_KEEP_DAYS`, and `DUMP_ONCALENDAR` in `install/common/backups.env` when storage is named. That file wins over `.env.production`. After a schedule change, re-run `heffshop --update` as root so the timer is rewritten. Manual: `heffshop --dump`.
 2. **Proxmox CT backups** (`vzdump` / backup job) for the whole LXC, including dump files if they stay on the CT disk.
 
 Keep `secrets/rsa.pem` and `.env.production` with those backups. Postgres is not published off the Compose network.

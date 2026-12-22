@@ -416,18 +416,31 @@ EOF
 }
 
 install_backups() {
-  local dump_dir="${DUMP_DIR:-/var/backups/heffshop}"
-  local keep="${DUMP_KEEP_DAYS:-14}"
-  local calendar="${DUMP_ONCALENDAR:-*-*-* 03:15:00}"
+  local dump_dir keep calendar backups
+  backups="${COMMON_DIR}/backups.env"
+  dump_dir="${DUMP_DIR:-/var/backups/heffshop}"
+  keep="${DUMP_KEEP_DAYS:-14}"
+  calendar="${DUMP_ONCALENDAR:-*-*-* 03:15:00}"
+  # Keep an operator-chosen dump destination and schedule across updates.
+  if [[ -f "$backups" ]]; then
+    dump_dir="$(env_file_get "$backups" DUMP_DIR)"
+    keep="$(env_file_get "$backups" DUMP_KEEP_DAYS)"
+    calendar="$(env_file_get "$backups" DUMP_ONCALENDAR)"
+    dump_dir="${dump_dir:-${DUMP_DIR:-/var/backups/heffshop}}"
+    keep="${keep:-${DUMP_KEEP_DAYS:-14}}"
+    calendar="${calendar:-${DUMP_ONCALENDAR:-*-*-* 03:15:00}}"
+  fi
   mkdir -p "$dump_dir"
   chmod 700 "$dump_dir"
-  cat >"${COMMON_DIR}/backups.env" <<EOF
+  if [[ ! -f "$backups" ]]; then
+    cat >"$backups" <<EOF
 # Dump destination is configurable. JJ has not named off-box storage yet.
 DUMP_DIR=${dump_dir}
 DUMP_KEEP_DAYS=${keep}
 DUMP_ONCALENDAR=${calendar}
 EOF
-  chmod 600 "${COMMON_DIR}/backups.env"
+    chmod 600 "$backups"
+  fi
   chmod +x "${COMMON_DIR}/bin/dump-db"
   cat >/etc/systemd/system/heffshop-dump.service <<EOF
 [Unit]

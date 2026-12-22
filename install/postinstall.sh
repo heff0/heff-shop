@@ -40,6 +40,7 @@ PUBLIC_STOREFRONT_URL=""
 PUBLIC_API_URL=""
 PUBLIC_DASHBOARD_URL=""
 DUMP_DIR="/var/backups/heffshop"
+BACKUP_ENV="${COMMON_DIR}/backups.env"
 if [[ -f "$ENV_FILE" ]]; then
   ADMIN_EMAIL="$(env_get ADMIN_EMAIL)"
   STOREFRONT_PORT="$(env_get STOREFRONT_PORT)"
@@ -50,6 +51,10 @@ if [[ -f "$ENV_FILE" ]]; then
   PUBLIC_API_URL="$(env_get PUBLIC_API_URL)"
   PUBLIC_DASHBOARD_URL="$(env_get PUBLIC_DASHBOARD_URL)"
   DUMP_DIR="$(env_get DUMP_DIR)"
+fi
+if [[ -f "$BACKUP_ENV" ]]; then
+  dump_from_backup="$(grep -E '^DUMP_DIR=' "$BACKUP_ENV" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+  [[ -n "$dump_from_backup" ]] && DUMP_DIR="$dump_from_backup"
 fi
 
 print_admin_banner() {

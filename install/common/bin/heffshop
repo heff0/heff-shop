@@ -240,7 +240,12 @@ cmd_status() {
   echo "API (LAN): ${PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}/}"
   echo "Dashboard (LAN): ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:${DASHBOARD_PORT:-9000}/}"
   echo "Health: http://127.0.0.1:${HEALTH_PORT:-9080}/healthz"
-  echo "Dump dir: ${DUMP_DIR:-/var/backups/heffshop}"
+  local dump_dir="${DUMP_DIR:-/var/backups/heffshop}"
+  if [[ -f "${COMPOSE_DIR}/backups.env" ]]; then
+    dump_dir="$(grep -E '^DUMP_DIR=' "${COMPOSE_DIR}/backups.env" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+    dump_dir="${dump_dir:-/var/backups/heffshop}"
+  fi
+  echo "Dump dir: ${dump_dir}"
   systemctl is-active shop 2>/dev/null || true
   cd "$COMPOSE_DIR"
   compose ps

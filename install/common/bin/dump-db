@@ -8,16 +8,17 @@ COMMON_DIR="${INSTALL_DIR}/install/common"
 ENV_FILE="${COMMON_DIR}/.env.production"
 BACKUP_ENV="${COMMON_DIR}/backups.env"
 
-if [[ -f "$BACKUP_ENV" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$BACKUP_ENV"
-  set +a
-fi
 if [[ -f "$ENV_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "$ENV_FILE"
+  set +a
+fi
+# backups.env is the configurable dump destination and wins over .env.production.
+if [[ -f "$BACKUP_ENV" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$BACKUP_ENV"
   set +a
 fi
 
