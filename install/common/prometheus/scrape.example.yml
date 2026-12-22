@@ -1,0 +1,14 @@
+# Example Prometheus scrape fragment for the existing Prometheus (not on this LXC).
+# Replace each HOST with the LAN address Prometheus uses to reach this CT.
+# LAN hostname is unknown — placeholders only.
+#
+# scrape_configs:
+#   - job_name: heffshop-node
+#     static_configs:
+#       - targets: ["LAN_HOST:9100"]   # node_exporter (CT host metrics)
+#   - job_name: heffshop-saleor
+#     static_configs:
+#       - targets: ["LAN_HOST:8889"]   # Saleor app metrics via OTEL collector
+#   - job_name: heffshop-db
+#     static_configs:
+#       - targets: ["LAN_HOST:9187"]   # postgres_exporter (product database)

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Scheduled PostgreSQL dump for the product database on this LXC.
+# Destination is DUMP_DIR (default /var/backups/heffshop) until JJ names storage.
+set -euo pipefail
+
+INSTALL_DIR="${INSTALL_DIR:-/opt/heff-shop}"
+COMMON_DIR="${INSTALL_DIR}/install/common"
+ENV_FILE="${COMMON_DIR}/.env.production"
+BACKUP_ENV="${COMMON_DIR}/backups.env"
+
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+# backups.env is the configurable dump destination and wins over .env.production.
+if [[ -f "$BACKUP_ENV" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$BACKUP_ENV"
+  set +a
+fi
+
+DUMP_DIR="${DUMP_DIR:-/var/backups/heffshop}"
+DUMP_KEEP_DAYS="${DUMP_KEEP_DAYS:-14}"
+CONTAINER_BIN="${CONTAINER_BIN:-docker}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+OUT="${DUMP_DIR}/heffshop-saleor-${STAMP}.sql.gz"
+
+mkdir -p "$DUMP_DIR"
+chmod 700 "$DUMP_DIR"
+
+if ! "$CONTAINER_BIN" exec heffshop-db pg_isready -U saleor -d saleor >/dev/null 2>&1; then
+  echo "heffshop-db is not ready" >&2
+  exit 1
+fi
+
+"$CONTAINER_BIN" exec heffshop-db pg_dump -U saleor -d saleor --no-owner --format=plain \
+  | gzip -c >"$OUT"
+chmod 600 "$OUT"
+echo "Wrote ${OUT}"
+
+find "$DUMP_DIR" -type f -name 'heffshop-saleor-*.sql.gz' -mtime "+${DUMP_KEEP_DAYS}" -delete

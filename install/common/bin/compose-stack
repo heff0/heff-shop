@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# systemd helper for the heff-shop Compose stack.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bin="${CONTAINER_BIN:-docker}"
+case "${1:-up}" in
+  up) exec "$bin" compose -f docker-compose.yml --env-file .env.production up -d --remove-orphans ;;
+  down) exec "$bin" compose -f docker-compose.yml --env-file .env.production down ;;
+  *) exec "$bin" compose -f docker-compose.yml --env-file .env.production "$@" ;;
+esac

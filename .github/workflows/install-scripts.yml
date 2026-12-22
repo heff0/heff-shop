@@ -1,0 +1,40 @@
+name: Install scripts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: ShellCheck
+        run: |
+          shellcheck -x -S error \
+            install/proxmox/install.sh \
+            install/proxmox/ct/heffshop.sh \
+            install/proxmox/install/heffshop-install.sh \
+            install/proxmox/container-install.sh \
+            install/update.sh \
+            install/postinstall.sh \
+            install/common/run-install.sh \
+            install/common/lib/*.sh \
+            install/common/bin/heffshop \
+            install/common/bin/compose-stack \
+            install/common/bin/dump-db \
+            install/common/saleor-entrypoint.sh \
+            scripts/lib/container.sh
+      - name: Compose file is present
+        run: test -f install/common/docker-compose.yml
+      - name: Submodules stay pointers
+        run: |
+          git submodule status || true
+          test -f .gitmodules
+          grep -q saleor-platform .gitmodules
+          grep -q saleor-storefront .gitmodules

@@ -1,0 +1,23 @@
+# Example snippet for the existing Caddy host — do not install Caddy in this LXC.
+# Public: storefront + Saleor GraphQL. Dashboard and the rest of the API stay on the LAN.
+# Replace placeholders when JJ names the public domains and LXC LAN address.
+#
+# Default intended layout uses two public hosts. Same-host GraphQL is also fine:
+# set SALEOR_GRAPHQL_URL to https://STOREFRONT_PUBLIC_DOMAIN/graphql/ and combine
+# the matchers below onto STOREFRONT_PUBLIC_DOMAIN.
+#
+# STOREFRONT_PUBLIC_DOMAIN {
+#     reverse_proxy LXC_LAN_HOST:3000
+# }
+#
+# GRAPHQL_PUBLIC_HOST {
+#     # GraphQL plus media/thumbnail paths Saleor returns in GraphQL responses.
+#     @saleor_public path /graphql /graphql/* /media/* /thumbnail/*
+#     handle @saleor_public {
+#         reverse_proxy LXC_LAN_HOST:8000
+#     }
+#     respond 404
+# }
+#
+# Cloudflare tunnel (existing tunnel host) should target these Caddy sites,
+# not the LXC dashboard (:9000) or API paths other than GraphQL/media.

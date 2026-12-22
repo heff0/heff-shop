@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+# Host CLI for a deployed heff-shop install.
+#   heffshop --update | --rebuild-storefront | --status | --restart | --postinstall | --dump
+#   heffshop --cleanup | --reinstall | --autoupdate …
+#   heffshop -h | --help
+
+set -euo pipefail
+
+INSTALL_DIR="${INSTALL_DIR:-/opt/heff-shop}"
+BRANCH="${BRANCH:-main}"
+COMPOSE_DIR="${INSTALL_DIR}/install/common"
+COMMON_DIR="${COMPOSE_DIR}"
+ENV_FILE="${COMPOSE_DIR}/.env.production"
+AUTOUPDATE_ENV="${COMPOSE_DIR}/autoupdate.env"
+POSTINSTALL="${INSTALL_DIR}/install/postinstall.sh"
+SERVICE_USER="${SERVICE_USER:-heffshop}"
+SERVICE_UID="${SERVICE_UID:-10001}"
+CHANNEL_PROD=main
+CHANNEL_DEV=testing
+
+usage() {
+  cat <<'EOF'
+heffshop — manage a deployed heff-shop Saleor stack
+
+Usage:
+  heffshop --update [--branch BRANCH] [--no-cache]
+  heffshop --rebuild-storefront [--no-cache]
+  heffshop --autoupdate enable|disable|status [--interval daily|weekly]
+  heffshop --cleanup [--dry-run] [-y|--yes]
+  heffshop --reinstall [--purge] [--branch BRANCH] [--no-cache] [-y|--yes]
+  heffshop --status
+  heffshop --diagnostics
+  heffshop --dump                 Run the database dump now
+  heffshop --restart
+  heffshop --postinstall [--show-creds] [--security]
+  heffshop -h, --help
+
+The LXC keeps the product database. Coolify staging uses its own database.
+Updates never delete heffshop-db / heffshop-media volumes.
+Storefront GraphQL URL is SALEOR_GRAPHQL_URL. Change it, then heffshop --rebuild-storefront.
+EOF
+}
+
+resolve_channel() {
+  case "$1" in
+    main | prod | production) echo "$CHANNEL_PROD" ;;
+    testing | dev) echo "$CHANNEL_DEV" ;;
+    *)
+      echo "Unknown channel: $1 (main|testing)" >&2
+      return 1
+      ;;
+  esac
+}
+
+require_operator() {
+  if [[ ${EUID:-0} -eq 0 ]]; then
+    return 0
+  fi
+  if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+    return 0
+  fi
+  echo "Run as root or a user in the docker group (e.g. ${SERVICE_USER})." >&2
+  exit 1
+}
+
+require_install() {
+  if [[ ! -d "${INSTALL_DIR}/.git" || ! -f "$ENV_FILE" ]]; then
+    echo "No install at ${INSTALL_DIR} (missing .git or .env.production)." >&2
+    exit 1
+  fi
+}
+
+load_env() {
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+}
+
+container_bin() {
+  # shellcheck disable=SC1091
+  source "${INSTALL_DIR}/scripts/lib/container.sh"
+  require_container
+}
+
+source_deploy() {
+  export INSTALL_DIR COMMON_DIR SERVICE_USER SERVICE_UID
+  PLATFORM_DIR="${INSTALL_DIR}/saleor-platform"
+  STOREFRONT_DIR="${INSTALL_DIR}/saleor-storefront"
+  SECRETS_DIR="${COMMON_DIR}/secrets"
+  export PLATFORM_DIR STOREFRONT_DIR SECRETS_DIR
+  # shellcheck disable=SC1091
+  source "${COMPOSE_DIR}/lib/defaults.sh"
+  # shellcheck disable=SC1091
+  source "${COMPOSE_DIR}/lib/deploy.sh"
+}
+
+cmd_rebuild_storefront() {
+  local no_cache=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --no-cache) no_cache=1; shift ;;
+      *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
+    esac
+  done
+
+  require_operator
+  require_install
+  container_bin
+  load_env
+  source_deploy
+  if [[ "$no_cache" -eq 1 ]]; then
+    rebuild_storefront --no-cache
+  else
+    rebuild_storefront
+  fi
+}
+
+cmd_update() {
+  local no_cache=0
+  BRANCH="$CHANNEL_PROD"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --) shift; break ;;
+      --branch) BRANCH="${2:?}"; shift 2 ;;
+      --branch=*) BRANCH="${1#*=}"; shift ;;
+      -d | --dev | --testing) BRANCH="$CHANNEL_DEV"; shift ;;
+      --channel)
+        BRANCH="$(resolve_channel "${2:?}")" || exit 1
+        shift 2
+        ;;
+      --no-cache) no_cache=1; shift ;;
+      *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
+    esac
+  done
+
+  require_operator
+  require_install
+  container_bin
+  load_env
+  source_deploy
+  if [[ "$no_cache" -eq 1 ]]; then
+    BRANCH="$BRANCH" update_stack --no-cache
+  else
+    BRANCH="$BRANCH" update_stack
+  fi
+  if [[ ${EUID:-0} -eq 0 && -x "${COMPOSE_DIR}/bin/heffshop" ]]; then
+    ln -sfn "${COMPOSE_DIR}/bin/heffshop" /usr/local/bin/heffshop
+  fi
+  echo "[OK] Stack updated (${BRANCH})"
+}
+
+cmd_autoupdate() {
+  local action="${1:-status}"
+  shift || true
+  local interval=daily
+  local unit_svc=/etc/systemd/system/heffshop-autoupdate.service
+  local unit_tmr=/etc/systemd/system/heffshop-autoupdate.timer
+  local calendar cli
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --interval) interval="${2:?}"; shift 2 ;;
+      --interval=*) interval="${1#*=}"; shift ;;
+      *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
+    esac
+  done
+
+  case "$interval" in
+    daily) calendar="*-*-* 04:00:00" ;;
+    weekly) calendar="Mon *-*-* 04:00:00" ;;
+    *)
+      echo "Unknown interval: ${interval} (daily|weekly)" >&2
+      exit 1
+      ;;
+  esac
+
+  case "$action" in
+    enable)
+      if [[ ${EUID:-0} -ne 0 ]]; then
+        echo "heffshop --autoupdate enable needs root." >&2
+        exit 1
+      fi
+      require_install
+      cli="$(command -v heffshop || true)"
+      [[ -x "$cli" ]] || cli=/usr/local/bin/heffshop
+      cat >"$AUTOUPDATE_ENV" <<EOF
+AUTOUPDATE_CHANNEL=main
+EOF
+      chmod 644 "$AUTOUPDATE_ENV"
+      cat >"$unit_svc" <<EOF
+[Unit]
+Description=heff-shop autoupdate
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=${cli} --update
+Nice=10
+EOF
+      cat >"$unit_tmr" <<EOF
+[Unit]
+Description=heff-shop autoupdate timer
+
+[Timer]
+OnCalendar=${calendar}
+Persistent=true
+RandomizedDelaySec=30m
+
+[Install]
+WantedBy=timers.target
+EOF
+      systemctl daemon-reload
+      systemctl enable --now heffshop-autoupdate.timer
+      echo "[OK] Autoupdate enabled (interval=${interval})"
+      ;;
+    disable)
+      if [[ ${EUID:-0} -ne 0 ]]; then
+        echo "heffshop --autoupdate disable needs root." >&2
+        exit 1
+      fi
+      systemctl disable --now heffshop-autoupdate.timer 2>/dev/null || true
+      echo "[OK] Autoupdate disabled"
+      ;;
+    status | "")
+      if command -v systemctl >/dev/null 2>&1; then
+        systemctl is-enabled heffshop-autoupdate.timer 2>/dev/null || echo "timer: disabled/missing"
+        systemctl list-timers heffshop-autoupdate.timer --no-pager 2>/dev/null || true
+      fi
+      systemctl list-timers heffshop-dump.timer --no-pager 2>/dev/null || true
+      ;;
+    *)
+      echo "Unknown autoupdate action: ${action} (enable|disable|status)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+cmd_cleanup() {
+  require_operator
+  require_install
+  source_deploy
+  container_bin
+  cleanup_project_docker 0
+  harden_install_perms
+  echo "[OK] Cleanup finished (database volumes preserved)"
+}
+
+cmd_reinstall() {
+  require_operator
+  require_install
+  cmd_update "$@"
+}
+
+cmd_status() {
+  require_install
+  container_bin
+  load_env
+  source_deploy
+  echo "Install: ${INSTALL_DIR}"
+  echo "Storefront: ${PUBLIC_STOREFRONT_URL:-http://127.0.0.1:${STOREFRONT_PORT:-3000}}"
+  echo "Storefront GraphQL: ${SALEOR_GRAPHQL_URL:-${NEXT_PUBLIC_SALEOR_API_URL:-unset}}"
+  echo "API (LAN): ${PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}/}"
+  echo "Dashboard (LAN): ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:${DASHBOARD_PORT:-9000}/}"
+  echo "Health: http://127.0.0.1:${HEALTH_PORT:-9080}/healthz"
+  local dump_dir="${DUMP_DIR:-/var/backups/heffshop}"
+  if [[ -f "${COMPOSE_DIR}/backups.env" ]]; then
+    dump_dir="$(grep -E '^DUMP_DIR=' "${COMPOSE_DIR}/backups.env" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+    dump_dir="${dump_dir:-/var/backups/heffshop}"
+  fi
+  echo "Dump dir: ${dump_dir}"
+  systemctl is-active shop 2>/dev/null || true
+  cd "$COMPOSE_DIR"
+  compose ps
+  curl -fsS --max-time 5 "http://127.0.0.1:${HEALTH_PORT:-9080}/healthz" || echo "[!!] healthz failed"
+  echo
+}
+
+cmd_diagnostics() {
+  cmd_status
+  echo "--- metrics ---"
+  echo "node:     http://127.0.0.1:${NODE_EXPORTER_PORT:-9100}/metrics"
+  echo "saleor:   http://127.0.0.1:${SALEOR_METRICS_PORT:-8889}/metrics"
+  echo "postgres: http://127.0.0.1:${POSTGRES_EXPORTER_PORT:-9187}/metrics"
+  echo "Kuma: HTTP checks on storefront, API /health/, dashboard — no push heartbeat"
+}
+
+cmd_restart() {
+  require_operator
+  require_install
+  container_bin
+  load_env
+  source_deploy
+  cd "$COMPOSE_DIR"
+  compose up -d --remove-orphans
+  echo "[OK] Restarted"
+}
+
+cmd_dump() {
+  require_operator
+  require_install
+  INSTALL_DIR="$INSTALL_DIR" "${COMPOSE_DIR}/bin/dump-db"
+}
+
+cmd_postinstall() {
+  require_install
+  INSTALL_DIR="$INSTALL_DIR" "$POSTINSTALL" "$@"
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    --update | update) cmd_update "$@" ;;
+    --rebuild-storefront | rebuild-storefront) cmd_rebuild_storefront "$@" ;;
+    --autoupdate | autoupdate) cmd_autoupdate "$@" ;;
+    --cleanup | cleanup) cmd_cleanup "$@" ;;
+    --reinstall | reinstall) cmd_reinstall "$@" ;;
+    --status | status) cmd_status ;;
+    --diagnostics | diagnostics) cmd_diagnostics ;;
+    --restart | restart) cmd_restart ;;
+    --dump | dump) cmd_dump ;;
+    --postinstall | postinstall) cmd_postinstall "$@" ;;
+    -h | --help | help | "") usage ;;
+    *)
+      echo "Unknown command: $cmd" >&2
+      usage
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"
