@@ -1,6 +1,8 @@
 [submodule "saleor-platform"]
 	path = saleor-platform
 	url = https://github.com/saleor/saleor-platform
+	branch = main
 [submodule "saleor-storefront"]
 	path = saleor-storefront
 	url = https://github.com/heff0/saleor-storefront
+	branch = main

@@ -1,0 +1,10 @@
+# Example snippet for the existing Caddy host — do not install Caddy in this LXC.
+# Only the storefront is public. Dashboard and API stay on the LAN.
+# Replace placeholders when JJ names the public domain and LXC LAN address.
+#
+# STOREFRONT_PUBLIC_DOMAIN {
+#     reverse_proxy LXC_LAN_HOST:3000
+# }
+#
+# Cloudflare tunnel (existing tunnel host) should target this Caddy site,
+# not the LXC API (:8000) or dashboard (:9000).

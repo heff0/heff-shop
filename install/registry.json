@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "source": "https://github.com/heff0/heff-shop",
+  "documentation": "https://github.com/heff0/heff-shop/blob/main/docs/deployment.md",
+  "apps": [
+    {
+      "slug": "heffshop",
+      "name": "heff-shop",
+      "type": "container",
+      "description": "Saleor storefront LXC — product database stays on this CT.",
+      "source": "https://github.com/heff0/heff-shop",
+      "tags": ["saleor", "shop", "docker"],
+      "default_branch": "main",
+      "resources": {
+        "cpu": 4,
+        "ram_mb": 8192,
+        "disk_gb": 40,
+        "os": "debian",
+        "os_version": "13",
+        "unprivileged": true
+      },
+      "ports": [
+        { "port": 3000, "protocol": "tcp", "description": "Storefront — only public service, via existing Caddy + Cloudflare" },
+        { "port": 8000, "protocol": "tcp", "description": "Saleor API — LAN only" },
+        { "port": 9000, "protocol": "tcp", "description": "Dashboard — LAN only" },
+        { "port": 9080, "protocol": "tcp", "description": "Aggregate health" },
+        { "port": 9100, "protocol": "tcp", "description": "node_exporter" },
+        { "port": 8889, "protocol": "tcp", "description": "Saleor Prometheus metrics" },
+        { "port": 9187, "protocol": "tcp", "description": "postgres_exporter" }
+      ],
+      "install_dir": "/opt/heff-shop",
+      "service_user": "heffshop",
+      "update": {
+        "cli": "install/common/bin/heffshop",
+        "command": "heffshop --update"
+      }
+    }
+  ]
+}

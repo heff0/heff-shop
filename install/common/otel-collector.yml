@@ -1,0 +1,19 @@
+# Receives Saleor OTLP metrics on the Compose network and exposes Prometheus
+# text on :8889 for the existing LAN Prometheus. Not a public endpoint.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [prometheus]

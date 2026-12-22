@@ -34,6 +34,11 @@ env.bak/
 venv.bak/
 Pipfile
 !.env.example
+!.env.production.example
+
+# Runtime secrets and dump output (never commit)
+install/common/secrets/
+install/common/backups.env
 
 # Exported results file
 django-queries-results.html
