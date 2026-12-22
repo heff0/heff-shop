@@ -23,6 +23,15 @@ Replace `...` with `https://raw.githubusercontent.com/heff0/heff-shop/main`
 |--------|---------|
 | Proxmox (new LXC or existing CT) | `bash -c "$(curl -fsSL .../install/proxmox/install.sh)"` |
 
+Simple / Default Install accepts shop defaults, generates secrets, and does not prompt for values that already have a default. On a Proxmox host the community-scripts menu still offers Default Install vs Advanced Install. Advanced Install (or `ADVANCED=yes` in an existing CT) runs the longer guided prompts.
+
+Default output hides migrate and storefront-build logs and prints progress. Full logs:
+
+```bash
+VERBOSE=yes bash -c "$(curl -fsSL .../install/proxmox/install.sh)"
+heffshop --update --verbose
+```
+
 ## Shared behavior
 
 - This LXC keeps PostgreSQL (`heffshop-db`) and media (`heffshop-media`)

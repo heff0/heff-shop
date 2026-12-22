@@ -14,6 +14,21 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-shop/main/ins
 
 This uses [community-scripts Core](https://github.com/community-scripts/core) (`core/build.func`). Unprivileged Docker needs nesting + keyctl; Core enables those on the CT.
 
+**Simple / Default Install** (the one-liner default): pick Default Install on the community-scripts menu. The CT is created with script defaults. Inside the CT the shop accepts defaults, generates `POSTGRES_PASSWORD`, `ADMIN_PASSWORD`, `SECRET_KEY`, and a bootstrap admin email, and does not ask for ports, URLs, dump path, or SMTP. Those can be changed later in `install/common/.env.production`.
+
+**Advanced Install**: pick Advanced Install on the same menu, or inside an existing CT:
+
+```bash
+ADVANCED=yes MODE=existing bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-shop/main/install/proxmox/install.sh)"
+```
+
+That keeps the longer guided prompts (repository, bind, ports, URLs, dump directory, channel, mail, database password, admin).
+
+Default install and `heffshop --update` hide migrate and storefront-build logs and show a progress heartbeat. Full line-by-line output:
+
+- Install: `VERBOSE=yes` before the one-liner, or enable verbose in Advanced Install / `var_verbose=yes`
+- Update: `heffshop --update --verbose` or `VERBOSE=yes heffshop --update`
+
 ## Existing LXC/VM
 
 ```bash

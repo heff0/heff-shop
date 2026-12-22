@@ -36,6 +36,8 @@ SALEOR_GRAPHQL_URL="${SALEOR_GRAPHQL_URL:-}"
 GRAPHQL_PUBLIC_HOST="${GRAPHQL_PUBLIC_HOST:-}"
 EMAIL_URL="${EMAIL_URL:-}"
 POPULATE_DB="${POPULATE_DB:-no}"
+# Line-by-line migrate/build logs. Community-scripts Default Install sets VERBOSE=no.
+VERBOSE="${VERBOSE:-no}"
 # Caddy, Cloudflare Tunnel, Prometheus, Uptime Kuma, Homarr, and Coolify stay off this LXC.
 HEALTH_BIND="${HEALTH_BIND:-${HTTP_BIND:-0.0.0.0}}"
 HEALTH_PORT="${HEALTH_PORT:-9080}"

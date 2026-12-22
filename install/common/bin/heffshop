@@ -3,6 +3,7 @@
 #   heffshop --update | --rebuild-storefront | --status | --restart | --postinstall | --dump
 #   heffshop --cleanup | --reinstall | --autoupdate …
 #   heffshop -h | --help
+#   VERBOSE=yes or --verbose shows migrate/build logs.
 
 set -euo pipefail
 
@@ -23,8 +24,8 @@ usage() {
 heffshop — manage a deployed heff-shop Saleor stack
 
 Usage:
-  heffshop --update [--branch BRANCH] [--no-cache]
-  heffshop --rebuild-storefront [--no-cache]
+  heffshop --update [--branch BRANCH] [--no-cache] [--verbose]
+  heffshop --rebuild-storefront [--no-cache] [--verbose]
   heffshop --autoupdate enable|disable|status [--interval daily|weekly]
   heffshop --cleanup [--dry-run] [-y|--yes]
   heffshop --reinstall [--purge] [--branch BRANCH] [--no-cache] [-y|--yes]
@@ -38,6 +39,8 @@ Usage:
 The LXC keeps the product database. Coolify staging uses its own database.
 Updates never delete heffshop-db / heffshop-media volumes.
 Storefront GraphQL URL is SALEOR_GRAPHQL_URL. Change it, then heffshop --rebuild-storefront.
+Default update/rebuild hides migrate and storefront-build logs and prints progress.
+Show the full line-by-line output with --verbose or VERBOSE=yes.
 EOF
 }
 
@@ -95,11 +98,20 @@ source_deploy() {
   source "${COMPOSE_DIR}/lib/deploy.sh"
 }
 
+apply_verbose_flag() {
+  if [[ "${1:-0}" -eq 1 ]]; then
+    VERBOSE=yes
+  fi
+  VERBOSE="${VERBOSE:-no}"
+  export VERBOSE
+}
+
 cmd_rebuild_storefront() {
-  local no_cache=0
+  local no_cache=0 verbose=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --no-cache) no_cache=1; shift ;;
+      --verbose | -v) verbose=1; shift ;;
       *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
     esac
   done
@@ -109,6 +121,7 @@ cmd_rebuild_storefront() {
   container_bin
   load_env
   source_deploy
+  apply_verbose_flag "$verbose"
   if [[ "$no_cache" -eq 1 ]]; then
     rebuild_storefront --no-cache
   else
@@ -117,7 +130,7 @@ cmd_rebuild_storefront() {
 }
 
 cmd_update() {
-  local no_cache=0
+  local no_cache=0 verbose=0
   BRANCH="$CHANNEL_PROD"
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -130,6 +143,7 @@ cmd_update() {
         shift 2
         ;;
       --no-cache) no_cache=1; shift ;;
+      --verbose | -v) verbose=1; shift ;;
       *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
     esac
   done
@@ -139,6 +153,7 @@ cmd_update() {
   container_bin
   load_env
   source_deploy
+  apply_verbose_flag "$verbose"
   if [[ "$no_cache" -eq 1 ]]; then
     BRANCH="$BRANCH" update_stack --no-cache
   else

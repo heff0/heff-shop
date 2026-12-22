@@ -12,6 +12,10 @@ On a **Proxmox host** (creates an LXC) or inside an existing CT as root:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-shop/main/install/proxmox/install.sh)"
 ```
 
+That one-liner uses **simple / Default Install**: community-scripts CT defaults, generated secrets, and no extra shop prompts. Choose **Advanced Install** on the Proxmox menu (or `ADVANCED=yes` inside an existing CT) for the longer guided prompts.
+
+Default install hides database-migration and storefront-build logs and shows progress instead. Full line-by-line output: `VERBOSE=yes` on the one-liner, verbose mode in Advanced Install, or `heffshop --update --verbose`.
+
 Then open the storefront on the CT LAN address (`:3000`). Dashboard (`:9000`) stays on the LAN. Public shoppers use GraphQL through the existing Caddy and Cloudflare hosts. The GraphQL URL is `SALEOR_GRAPHQL_URL`.
 
 ## Update

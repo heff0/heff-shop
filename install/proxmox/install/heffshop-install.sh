@@ -19,7 +19,7 @@ if [[ -z "${REPO_RAW:-}" && -n "${COMMUNITY_SCRIPTS_URL:-}" ]]; then
   REPO_RAW="${COMMUNITY_SCRIPTS_URL%/install/proxmox}"
 fi
 REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/heff0/heff-shop/${BRANCH}}"
-export BRANCH REPO_RAW
+export BRANCH REPO_RAW VERBOSE ADVANCED MODE
 export COMMUNITY_SCRIPTS_CORE_URL="${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}"
 
 _RAW_BUST="${RAW_BUST:-$(date +%s)}"
