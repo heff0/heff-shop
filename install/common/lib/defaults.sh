@@ -18,12 +18,22 @@ DEFAULT_FROM_EMAIL="${DEFAULT_FROM_EMAIL:-noreply@example.com}"
 # until JJ names STOREFRONT_PUBLIC_DOMAIN / PUBLIC_STOREFRONT_URL.
 PUBLIC_STOREFRONT_URL="${PUBLIC_STOREFRONT_URL:-}"
 STOREFRONT_PUBLIC_DOMAIN="${STOREFRONT_PUBLIC_DOMAIN:-}"
-# Dashboard and API stay on the LAN. LAN hostnames are unknown — default to CT IP.
+# Dashboard and non-GraphQL API stay on the LAN. LAN hostnames are unknown — default to CT IP.
 PUBLIC_API_URL="${PUBLIC_API_URL:-}"
 PUBLIC_DASHBOARD_URL="${PUBLIC_DASHBOARD_URL:-}"
 LAN_API_HOST="${LAN_API_HOST:-}"
 LAN_DASHBOARD_HOST="${LAN_DASHBOARD_HOST:-}"
 LAN_STOREFRONT_HOST="${LAN_STOREFRONT_HOST:-}"
+# Single setting that controls which GraphQL URL the storefront bakes in.
+# Default intended value is the public GraphQL URL through existing Caddy + Cloudflare:
+#   SALEOR_GRAPHQL_URL=https://GRAPHQL_PUBLIC_HOST/graphql/
+# Switch later with this same variable:
+#   LAN-only:  http://LAN_API_HOST:8000/graphql/
+#   other host: https://OTHER_HOST/graphql/
+# Until GRAPHQL_PUBLIC_HOST is named, install falls back to the LAN GraphQL URL so
+# the storefront image can build.
+SALEOR_GRAPHQL_URL="${SALEOR_GRAPHQL_URL:-}"
+GRAPHQL_PUBLIC_HOST="${GRAPHQL_PUBLIC_HOST:-}"
 EMAIL_URL="${EMAIL_URL:-}"
 POPULATE_DB="${POPULATE_DB:-no}"
 # Caddy, Cloudflare Tunnel, Prometheus, Uptime Kuma, Homarr, and Coolify stay off this LXC.

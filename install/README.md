@@ -29,9 +29,10 @@ Replace `...` with `https://raw.githubusercontent.com/heff0/heff-shop/main`
 - Coolify staging uses its **own** database — do not point staging at this CT
 - Image tags follow the checked-out `saleor-platform` submodule
 - Storefront is built from the `saleor-storefront` submodule
+- Storefront GraphQL URL is `SALEOR_GRAPHQL_URL` (rebuild with `heffshop --rebuild-storefront`)
 - LAN metrics: node `:9100`, Saleor `:8889`, Postgres `:9187`
 - Uptime Kuma: HTTP checks on storefront, API `/health/`, dashboard
 - Scheduled `pg_dump` plus Proxmox CT backups
 - Day-2: `heffshop --update`
 
-Caddy and Cloudflare are documented hookups only — they are not installed in this LXC.
+Caddy and Cloudflare are documented hookups only — they are not installed in this LXC. Public traffic is the storefront plus GraphQL.

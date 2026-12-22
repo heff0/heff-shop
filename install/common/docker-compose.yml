@@ -3,6 +3,7 @@
 # Postgres, Valkey, and Mailpit stay on the Compose network — never published.
 # Coolify staging uses its own database. Health and Prometheus exporters bind
 # HEALTH_BIND / METRICS_BIND for LAN scrapes. Caddy and cloudflared are not here.
+# Storefront GraphQL URL is SALEOR_GRAPHQL_URL / NEXT_PUBLIC_SALEOR_API_URL.
 # Unique container_name + volume keys (heffshop-*). Do not set top-level name:.
 
 services:
@@ -48,7 +49,7 @@ services:
       ALLOWED_HOSTS: ${ALLOWED_HOSTS}
       ALLOWED_CLIENT_HOSTS: ${ALLOWED_CLIENT_HOSTS}
       ALLOWED_GRAPHQL_ORIGINS: ${ALLOWED_GRAPHQL_ORIGINS}
-      PUBLIC_URL: ${PUBLIC_API_URL}
+      PUBLIC_URL: ${SALEOR_PUBLIC_URL:-${PUBLIC_API_URL}}
       DASHBOARD_URL: ${PUBLIC_DASHBOARD_URL}
       DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL}
       EMAIL_URL: ${EMAIL_URL}
@@ -101,7 +102,7 @@ services:
       SECRET_KEY: ${SECRET_KEY}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS}
       ALLOWED_CLIENT_HOSTS: ${ALLOWED_CLIENT_HOSTS}
-      PUBLIC_URL: ${PUBLIC_API_URL}
+      PUBLIC_URL: ${SALEOR_PUBLIC_URL:-${PUBLIC_API_URL}}
       DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL}
       EMAIL_URL: ${EMAIL_URL}
       OTEL_SERVICE_NAME: saleor-worker

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host CLI for a deployed heff-shop install.
-#   heffshop --update | --status | --restart | --postinstall | --dump
+#   heffshop --update | --rebuild-storefront | --status | --restart | --postinstall | --dump
 #   heffshop --cleanup | --reinstall | --autoupdate …
 #   heffshop -h | --help
 
@@ -24,6 +24,7 @@ heffshop — manage a deployed heff-shop Saleor stack
 
 Usage:
   heffshop --update [--branch BRANCH] [--no-cache]
+  heffshop --rebuild-storefront [--no-cache]
   heffshop --autoupdate enable|disable|status [--interval daily|weekly]
   heffshop --cleanup [--dry-run] [-y|--yes]
   heffshop --reinstall [--purge] [--branch BRANCH] [--no-cache] [-y|--yes]
@@ -36,6 +37,7 @@ Usage:
 
 The LXC keeps the product database. Coolify staging uses its own database.
 Updates never delete heffshop-db / heffshop-media volumes.
+Storefront GraphQL URL is SALEOR_GRAPHQL_URL. Change it, then heffshop --rebuild-storefront.
 EOF
 }
 
@@ -91,6 +93,27 @@ source_deploy() {
   source "${COMPOSE_DIR}/lib/defaults.sh"
   # shellcheck disable=SC1091
   source "${COMPOSE_DIR}/lib/deploy.sh"
+}
+
+cmd_rebuild_storefront() {
+  local no_cache=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --no-cache) no_cache=1; shift ;;
+      *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
+    esac
+  done
+
+  require_operator
+  require_install
+  container_bin
+  load_env
+  source_deploy
+  if [[ "$no_cache" -eq 1 ]]; then
+    rebuild_storefront --no-cache
+  else
+    rebuild_storefront
+  fi
 }
 
 cmd_update() {
@@ -237,6 +260,7 @@ cmd_status() {
   source_deploy
   echo "Install: ${INSTALL_DIR}"
   echo "Storefront: ${PUBLIC_STOREFRONT_URL:-http://127.0.0.1:${STOREFRONT_PORT:-3000}}"
+  echo "Storefront GraphQL: ${SALEOR_GRAPHQL_URL:-${NEXT_PUBLIC_SALEOR_API_URL:-unset}}"
   echo "API (LAN): ${PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}/}"
   echo "Dashboard (LAN): ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:${DASHBOARD_PORT:-9000}/}"
   echo "Health: http://127.0.0.1:${HEALTH_PORT:-9080}/healthz"
@@ -289,6 +313,7 @@ main() {
   shift || true
   case "$cmd" in
     --update | update) cmd_update "$@" ;;
+    --rebuild-storefront | rebuild-storefront) cmd_rebuild_storefront "$@" ;;
     --autoupdate | autoupdate) cmd_autoupdate "$@" ;;
     --cleanup | cleanup) cmd_cleanup "$@" ;;
     --reinstall | reinstall) cmd_reinstall "$@" ;;

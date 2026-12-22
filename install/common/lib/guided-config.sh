@@ -72,7 +72,16 @@ ensure_public_urls() {
   PUBLIC_STOREFRONT_URL="${PUBLIC_STOREFRONT_URL%/}"
   [[ "${PUBLIC_API_URL}" == */ ]] || PUBLIC_API_URL="${PUBLIC_API_URL}/"
   [[ "${PUBLIC_DASHBOARD_URL}" == */ ]] || PUBLIC_DASHBOARD_URL="${PUBLIC_DASHBOARD_URL}/"
-  export PUBLIC_STOREFRONT_URL PUBLIC_API_URL PUBLIC_DASHBOARD_URL
+  if [[ -z "${SALEOR_GRAPHQL_URL:-}" && -n "${GRAPHQL_PUBLIC_HOST:-}" ]]; then
+    SALEOR_GRAPHQL_URL="https://${GRAPHQL_PUBLIC_HOST}/graphql/"
+  fi
+  if [[ -z "${SALEOR_GRAPHQL_URL:-}" ]]; then
+    SALEOR_GRAPHQL_URL="${PUBLIC_API_URL}graphql/"
+  fi
+  SALEOR_GRAPHQL_URL="${SALEOR_GRAPHQL_URL%/}"
+  [[ "${SALEOR_GRAPHQL_URL}" == */graphql ]] || SALEOR_GRAPHQL_URL="${SALEOR_GRAPHQL_URL}/graphql"
+  SALEOR_GRAPHQL_URL="${SALEOR_GRAPHQL_URL}/"
+  export PUBLIC_STOREFRONT_URL PUBLIC_API_URL PUBLIC_DASHBOARD_URL SALEOR_GRAPHQL_URL
 }
 
 guided_config() {
@@ -98,14 +107,15 @@ guided_config() {
   msg_ok "Repository settings saved"
 
   msg_info "Guided setup — site"
-  msg_custom "ℹ️" "${YW:-}" "Caddy and Cloudflare stay on their existing hosts. This LXC publishes storefront, API, and dashboard on the LAN."
+  msg_custom "ℹ️" "${YW:-}" "Caddy and Cloudflare stay on their existing hosts. Public shoppers use the storefront plus GraphQL. Dashboard and the rest of the API stay on the LAN."
   HTTP_BIND="$(prompt_input "HTTP bind" "LAN bind address (default 0.0.0.0 so Caddy/Kuma/Prometheus can reach the CT):" "${HTTP_BIND:-0.0.0.0}")"
   STOREFRONT_PORT="$(prompt_input "Storefront port" "Port published for the shop UI:" "$STOREFRONT_PORT")"
-  API_PORT="$(prompt_input "API port" "LAN port for Saleor GraphQL (not public):" "$API_PORT")"
+  API_PORT="$(prompt_input "API port" "LAN port for Saleor API and GraphQL:" "$API_PORT")"
   DASHBOARD_PORT="$(prompt_input "Dashboard port" "LAN port for Saleor Dashboard (not public):" "$DASHBOARD_PORT")"
   PUBLIC_STOREFRONT_URL="$(prompt_input "Storefront URL" "Public shop URL via Cloudflare (https://STOREFRONT_PUBLIC_DOMAIN; Enter = http://IP:port until named):" "$PUBLIC_STOREFRONT_URL")"
   PUBLIC_API_URL="$(prompt_input "API URL" "LAN Saleor API URL (http://LAN_API_HOST:port/; Enter = http://IP:port/):" "$PUBLIC_API_URL")"
   PUBLIC_DASHBOARD_URL="$(prompt_input "Dashboard URL" "LAN dashboard URL (http://LAN_DASHBOARD_HOST:port/; Enter = http://IP:port/):" "$PUBLIC_DASHBOARD_URL")"
+  SALEOR_GRAPHQL_URL="$(prompt_input "Storefront GraphQL URL" "SALEOR_GRAPHQL_URL baked into the storefront (https://GRAPHQL_PUBLIC_HOST/graphql/; Enter = LAN GraphQL until the public host is named):" "${SALEOR_GRAPHQL_URL:-}")"
   DUMP_DIR="$(prompt_input "Dump directory" "Database dump directory (JJ has not named off-box storage):" "${DUMP_DIR:-/var/backups/heffshop}")"
   DEFAULT_CHANNEL_SLUG="$(prompt_input "Channel" "Default Saleor channel slug:" "$DEFAULT_CHANNEL_SLUG")"
   DEFAULT_FROM_EMAIL="$(prompt_input "From email" "Default From address for shop mail:" "$DEFAULT_FROM_EMAIL")"

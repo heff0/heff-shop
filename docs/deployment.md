@@ -22,8 +22,8 @@ CI on `main` bumps Saleor submodule pointers from upstream. After that lands, ru
 
 | Piece | Where it lives | Hookup |
 |-------|----------------|--------|
-| Caddy | Existing Caddy host | Reverse-proxy **storefront only** to `LXC_LAN_HOST:3000`. Example: [`install/common/caddy.storefront.example`](../install/common/caddy.storefront.example) |
-| Cloudflare tunnel | Existing tunnel host | Point the tunnel at Caddy for `https://STOREFRONT_PUBLIC_DOMAIN`. Do not install `cloudflared` here |
+| Caddy | Existing Caddy host | Reverse-proxy the **storefront** to `LXC_LAN_HOST:3000` and **GraphQL** (plus `/media/` and `/thumbnail/`) to `LXC_LAN_HOST:8000`. Example: [`install/common/caddy.storefront.example`](../install/common/caddy.storefront.example) |
+| Cloudflare tunnel | Existing tunnel host | Point the tunnel at Caddy for the public storefront and GraphQL hosts. Do not install `cloudflared` here |
 | Homarr | Existing dashboard | Add a tile for the public storefront URL (and optional LAN dashboard URL) |
 | Uptime Kuma | Existing monitor | HTTP checks — [`install/common/uptime-kuma.example.md`](../install/common/uptime-kuma.example.md). No push heartbeat |
 | Prometheus / Grafana | Existing metrics stack | Scrape LAN placeholders in [`install/common/prometheus/scrape.example.yml`](../install/common/prometheus/scrape.example.yml) |
@@ -31,12 +31,38 @@ CI on `main` bumps Saleor submodule pointers from upstream. After that lands, ru
 
 ## Public vs LAN
 
-- **Public:** storefront only, through Cloudflare → Caddy → this LXC `:3000`
-- **LAN:** API `:8000`, dashboard `:9000`, health `:9080`, metrics `:9100` / `:8889` / `:9187`
+- **Public:** storefront and Saleor GraphQL, through Cloudflare → existing Caddy → this LXC
+- **LAN:** dashboard `:9000`, API routes other than GraphQL/media, health `:9080`, metrics `:9100` / `:8889` / `:9187`
 
-Public storefront domain and LAN hostnames are still unnamed. Until they are set, install defaults to `http://<ct-ip>:<port>`.
+Public storefront domain, public GraphQL host, and LAN hostnames are still unnamed. Until they are set, install defaults to `http://<ct-ip>:<port>`.
 
-The storefront bakes `NEXT_PUBLIC_SALEOR_API_URL` from the LAN API URL. Public browsers can load the shop UI only if they can also reach GraphQL. That reachability path is not decided here.
+## GraphQL URL (`SALEOR_GRAPHQL_URL`)
+
+`SALEOR_GRAPHQL_URL` in `install/common/.env.production` is the **only** setting that controls which GraphQL URL the storefront uses. Install copies it into `NEXT_PUBLIC_SALEOR_API_URL`. The dashboard keeps using the LAN API URL.
+
+Default, once the public host is named:
+
+```bash
+SALEOR_GRAPHQL_URL=https://GRAPHQL_PUBLIC_HOST/graphql/
+```
+
+Public browsers then talk to GraphQL through the existing Caddy and Cloudflare hosts. Caddy and `cloudflared` are not installed in this LXC.
+
+Switch later by editing `SALEOR_GRAPHQL_URL` and rebuilding the storefront. No other code change is required:
+
+```bash
+# in install/common/.env.production
+SALEOR_GRAPHQL_URL=https://GRAPHQL_PUBLIC_HOST/graphql/   # public GraphQL (default)
+# SALEOR_GRAPHQL_URL=http://LAN_API_HOST:8000/graphql/    # LAN-only GraphQL
+# SALEOR_GRAPHQL_URL=https://OTHER_HOST/graphql/          # different public host
+heffshop --rebuild-storefront
+```
+
+The storefront image bakes `NEXT_PUBLIC_*` at build time, so a GraphQL URL change needs that rebuild. `heffshop --update` also rebuilds.
+
+Caddy on the GraphQL host should allow `/graphql/`, and also `/media/` and `/thumbnail/` because Saleor puts those URLs in GraphQL responses. Other API paths and the dashboard stay off the public host.
+
+Until `GRAPHQL_PUBLIC_HOST` is named, install sets `SALEOR_GRAPHQL_URL` to the LAN GraphQL URL so the storefront can build. After the public host is live, set `SALEOR_GRAPHQL_URL` to the public URL and run `heffshop --rebuild-storefront`. The storefront build fetches the schema from `SALEOR_GRAPHQL_URL`, so that URL must be reachable from the CT during the rebuild.
 
 ## Metrics (LAN)
 

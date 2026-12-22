@@ -12,7 +12,7 @@ On a **Proxmox host** (creates an LXC) or inside an existing CT as root:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-shop/main/install/proxmox/install.sh)"
 ```
 
-Then open the storefront on the CT LAN address (`:3000`). Dashboard (`:9000`) and API (`:8000`) stay on the LAN.
+Then open the storefront on the CT LAN address (`:3000`). Dashboard (`:9000`) stays on the LAN. Public shoppers use GraphQL through the existing Caddy and Cloudflare hosts. The GraphQL URL is `SALEOR_GRAPHQL_URL`.
 
 ## Update
 
@@ -28,8 +28,9 @@ A scheduled GitHub Action on `main` fast-forwards the submodule pointers from `s
 
 ## Hookups (not installed in this LXC)
 
-- **Caddy** on the existing Caddy host proxies the storefront to this CT.
-- **Cloudflare tunnel** on the existing tunnel host publishes only the storefront.
+- **Caddy** on the existing Caddy host proxies the storefront and GraphQL to this CT.
+- **Cloudflare tunnel** on the existing tunnel host publishes the storefront and GraphQL.
+- **`SALEOR_GRAPHQL_URL`** is the storefront GraphQL setting. Change it and run `heffshop --rebuild-storefront`.
 - **Uptime Kuma** HTTP-checks storefront, API `/health/`, and dashboard.
 - **Prometheus** scrapes CT host, Saleor app, and database metrics on the LAN.
 - **Homarr** links the public storefront (and optional LAN dashboard).

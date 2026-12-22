@@ -90,9 +90,33 @@ host_from_url() {
   printf '%s' "$url"
 }
 
+authority_from_url() {
+  local url=$1
+  url="${url#http://}"
+  url="${url#https://}"
+  url="${url%%/*}"
+  printf '%s' "$url"
+}
+
+scheme_from_url() {
+  case "$1" in
+    https://*) printf '%s' https ;;
+    *) printf '%s' http ;;
+  esac
+}
+
 origin_from_url() {
   local url=$1
   printf '%s' "${url%/}"
+}
+
+normalize_graphql_url() {
+  local url=$1
+  url="${url%/}"
+  if [[ "$url" != */graphql ]]; then
+    url="${url}/graphql"
+  fi
+  printf '%s/' "$url"
 }
 
 # Read image tags from the checked-out saleor-platform compose file.
@@ -161,27 +185,62 @@ ensure_public_urls() {
   export PUBLIC_STOREFRONT_URL PUBLIC_API_URL PUBLIC_DASHBOARD_URL
 }
 
-derive_runtime_urls() {
+# SALEOR_GRAPHQL_URL is the only storefront GraphQL setting.
+ensure_graphql_url() {
   ensure_public_urls
-  local api_host store_host dash_host ip
+  if [[ -z "${SALEOR_GRAPHQL_URL:-}" && -n "${GRAPHQL_PUBLIC_HOST:-}" ]]; then
+    SALEOR_GRAPHQL_URL="https://${GRAPHQL_PUBLIC_HOST}/graphql/"
+  fi
+  if [[ -z "${SALEOR_GRAPHQL_URL:-}" ]]; then
+    # Public GraphQL host is still unnamed. Use LAN GraphQL so codegen can reach the API.
+    SALEOR_GRAPHQL_URL="${PUBLIC_API_URL}graphql/"
+  fi
+  SALEOR_GRAPHQL_URL="$(normalize_graphql_url "$SALEOR_GRAPHQL_URL")"
+  export SALEOR_GRAPHQL_URL
+}
+
+derive_runtime_urls() {
+  ensure_graphql_url
+  local api_host store_host dash_host graphql_host graphql_authority ip
   api_host="$(host_from_url "$PUBLIC_API_URL")"
   store_host="$(host_from_url "$PUBLIC_STOREFRONT_URL")"
   dash_host="$(host_from_url "$PUBLIC_DASHBOARD_URL")"
+  graphql_host="$(host_from_url "$SALEOR_GRAPHQL_URL")"
+  graphql_authority="$(authority_from_url "$SALEOR_GRAPHQL_URL")"
   ip="${LOCAL_IP:-}"
   [[ -z "$ip" ]] && ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
   ALLOWED_HOSTS="localhost,127.0.0.1,api,${api_host}"
+  [[ -n "$graphql_host" && "$graphql_host" != "$api_host" ]] && ALLOWED_HOSTS="${ALLOWED_HOSTS},${graphql_host}"
   [[ -n "$ip" && "$ip" != "$api_host" ]] && ALLOWED_HOSTS="${ALLOWED_HOSTS},${ip}"
   ALLOWED_CLIENT_HOSTS="localhost,127.0.0.1,${store_host},${dash_host}"
   [[ -n "$ip" ]] && ALLOWED_CLIENT_HOSTS="${ALLOWED_CLIENT_HOSTS},${ip}"
   ALLOWED_GRAPHQL_ORIGINS="$(origin_from_url "$PUBLIC_STOREFRONT_URL"),$(origin_from_url "$PUBLIC_DASHBOARD_URL"),$(origin_from_url "$PUBLIC_API_URL")"
-  NEXT_PUBLIC_SALEOR_API_URL="${PUBLIC_API_URL}graphql/"
+  NEXT_PUBLIC_SALEOR_API_URL="${SALEOR_GRAPHQL_URL}"
   NEXT_PUBLIC_STOREFRONT_URL="${PUBLIC_STOREFRONT_URL}"
   DASHBOARD_API_URL="${PUBLIC_API_URL}graphql/"
+  # Saleor builds media/thumbnail URLs from PUBLIC_URL. Point it at the GraphQL host.
+  SALEOR_PUBLIC_URL="$(scheme_from_url "$SALEOR_GRAPHQL_URL")://${graphql_authority}/"
   if [[ -z "${EMAIL_URL:-}" ]]; then
     EMAIL_URL="smtp://mailpit:1025"
   fi
   export ALLOWED_HOSTS ALLOWED_CLIENT_HOSTS ALLOWED_GRAPHQL_ORIGINS
-  export NEXT_PUBLIC_SALEOR_API_URL NEXT_PUBLIC_STOREFRONT_URL DASHBOARD_API_URL EMAIL_URL
+  export NEXT_PUBLIC_SALEOR_API_URL NEXT_PUBLIC_STOREFRONT_URL DASHBOARD_API_URL
+  export SALEOR_PUBLIC_URL EMAIL_URL
+}
+
+refresh_derived_urls() {
+  local env_file="${COMMON_DIR}/.env.production"
+  [[ -f "$env_file" ]] || return 0
+  derive_runtime_urls
+  upsert_env_var "$env_file" SALEOR_GRAPHQL_URL "$SALEOR_GRAPHQL_URL"
+  upsert_env_var "$env_file" SALEOR_PUBLIC_URL "$SALEOR_PUBLIC_URL"
+  upsert_env_var "$env_file" NEXT_PUBLIC_SALEOR_API_URL "$NEXT_PUBLIC_SALEOR_API_URL"
+  upsert_env_var "$env_file" NEXT_PUBLIC_STOREFRONT_URL "$NEXT_PUBLIC_STOREFRONT_URL"
+  upsert_env_var "$env_file" DASHBOARD_API_URL "$DASHBOARD_API_URL"
+  upsert_env_var "$env_file" ALLOWED_HOSTS "$ALLOWED_HOSTS"
+  upsert_env_var "$env_file" ALLOWED_CLIENT_HOSTS "$ALLOWED_CLIENT_HOSTS"
+  upsert_env_var "$env_file" ALLOWED_GRAPHQL_ORIGINS "$ALLOWED_GRAPHQL_ORIGINS"
+  chmod 600 "$env_file"
 }
 
 write_env_file() {
@@ -198,6 +257,8 @@ DASHBOARD_PORT=${DASHBOARD_PORT}
 PUBLIC_STOREFRONT_URL=${PUBLIC_STOREFRONT_URL}
 PUBLIC_API_URL=${PUBLIC_API_URL}
 PUBLIC_DASHBOARD_URL=${PUBLIC_DASHBOARD_URL}
+SALEOR_GRAPHQL_URL=${SALEOR_GRAPHQL_URL}
+SALEOR_PUBLIC_URL=${SALEOR_PUBLIC_URL}
 DEFAULT_CHANNEL_SLUG=${DEFAULT_CHANNEL_SLUG}
 DEFAULT_FROM_EMAIL=${DEFAULT_FROM_EMAIL}
 EMAIL_URL=${EMAIL_URL}
@@ -544,6 +605,29 @@ deploy_stack() {
   fi
 }
 
+rebuild_storefront() {
+  local compose_dir="${COMMON_DIR}"
+  [[ -f "${compose_dir}/.env.production" ]] || return 1
+  cd "$compose_dir" || return 1
+  # shellcheck disable=SC1091
+  source "${INSTALL_DIR}/scripts/lib/container.sh"
+  require_container
+  set -a
+  # shellcheck disable=SC1091
+  source "${compose_dir}/.env.production"
+  set +a
+  refresh_derived_urls
+  set -a
+  # shellcheck disable=SC1091
+  source "${compose_dir}/.env.production"
+  set +a
+  wait_for_api
+  msg_info "Rebuilding storefront for SALEOR_GRAPHQL_URL=${SALEOR_GRAPHQL_URL}"
+  compose_build_storefront "$@"
+  compose up -d --remove-orphans
+  msg_ok "Storefront rebuilt for ${SALEOR_GRAPHQL_URL}"
+}
+
 update_stack() {
   local compose_dir="${COMMON_DIR}"
   [[ -d "$INSTALL_DIR/.git" ]] || return 1
@@ -563,6 +647,11 @@ update_stack() {
   source "${INSTALL_DIR}/scripts/lib/container.sh"
   require_container
   # Reload env after pin refresh.
+  set -a
+  # shellcheck disable=SC1091
+  source "${compose_dir}/.env.production"
+  set +a
+  refresh_derived_urls
   set -a
   # shellcheck disable=SC1091
   source "${compose_dir}/.env.production"

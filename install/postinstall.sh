@@ -39,6 +39,7 @@ HEALTH_PORT=9080
 PUBLIC_STOREFRONT_URL=""
 PUBLIC_API_URL=""
 PUBLIC_DASHBOARD_URL=""
+SALEOR_GRAPHQL_URL=""
 DUMP_DIR="/var/backups/heffshop"
 BACKUP_ENV="${COMMON_DIR}/backups.env"
 if [[ -f "$ENV_FILE" ]]; then
@@ -50,6 +51,7 @@ if [[ -f "$ENV_FILE" ]]; then
   PUBLIC_STOREFRONT_URL="$(env_get PUBLIC_STOREFRONT_URL)"
   PUBLIC_API_URL="$(env_get PUBLIC_API_URL)"
   PUBLIC_DASHBOARD_URL="$(env_get PUBLIC_DASHBOARD_URL)"
+  SALEOR_GRAPHQL_URL="$(env_get SALEOR_GRAPHQL_URL)"
   DUMP_DIR="$(env_get DUMP_DIR)"
 fi
 if [[ -f "$BACKUP_ENV" ]]; then
@@ -62,6 +64,7 @@ print_admin_banner() {
   echo "  Dashboard superuser: ${ADMIN_EMAIL:-see .env.production}"
   echo "  Password is in ${ENV_FILE} (value not printed)."
   echo "  Storefront: ${PUBLIC_STOREFRONT_URL:-http://127.0.0.1:${STOREFRONT_PORT}}"
+  echo "  Storefront GraphQL: ${SALEOR_GRAPHQL_URL:-see SALEOR_GRAPHQL_URL}"
   echo "  API (LAN):  ${PUBLIC_API_URL:-http://127.0.0.1:${API_PORT}/}"
   echo "  Dashboard (LAN): ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:${DASHBOARD_PORT}/}"
   echo "  Health: http://127.0.0.1:${HEALTH_PORT:-9080}/healthz"
@@ -82,8 +85,9 @@ print_secret_locations() {
 print_security_report() {
   echo "Postinstall — security / hookup report (advisory)"
   echo "  Postgres is unpublished. Coolify staging must not use this database."
-  echo "  Only the storefront is public, through the existing Cloudflare tunnel and Caddy host."
-  echo "  Dashboard and API stay on the LAN."
+  echo "  Public: storefront and GraphQL, through the existing Cloudflare tunnel and Caddy host."
+  echo "  GraphQL exposure is SALEOR_GRAPHQL_URL. Change it and run heffshop --rebuild-storefront."
+  echo "  Dashboard and API routes other than GraphQL/media stay on the LAN."
   echo "  Prometheus scrapes LAN :9100 (host), :8889 (Saleor), :9187 (database)."
   echo "  Uptime Kuma: HTTP checks on storefront, API /health/, dashboard. No push heartbeat."
   echo "  Dump destination: ${DUMP_DIR:-/var/backups/heffshop} (change DUMP_DIR when storage is named)."

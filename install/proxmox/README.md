@@ -30,4 +30,4 @@ heffshop --update
 
 Default install: `/opt/heff-shop` owned by `heffshop` (uid 10001). Secrets in `install/common/.env.production` (0600) and `install/common/secrets/rsa.pem` (0400).
 
-Caddy, Cloudflare Tunnel, Homarr, Uptime Kuma, Prometheus, and Grafana stay on their existing hosts. Hookups: [docs/deployment.md](../../docs/deployment.md).
+Caddy, Cloudflare Tunnel, Homarr, Uptime Kuma, Prometheus, and Grafana stay on their existing hosts. Public traffic is the storefront and GraphQL. The storefront GraphQL URL is `SALEOR_GRAPHQL_URL`. Hookups: [docs/deployment.md](../../docs/deployment.md).

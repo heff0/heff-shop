@@ -87,7 +87,8 @@ cleanup_lxc
 
 msg_ok "Installation complete"
 echo -e "${INFO}${YW}Storefront:${CL} ${PUBLIC_STOREFRONT_URL:-http://${LOCAL_IP:-127.0.0.1}:${STOREFRONT_PORT}}"
-echo -e "${INFO}${YW}API / dashboard (LAN only):${CL} ${PUBLIC_API_URL:-} ${PUBLIC_DASHBOARD_URL:-}"
+echo -e "${INFO}${YW}Dashboard (LAN only):${CL} ${PUBLIC_DASHBOARD_URL:-}"
+echo -e "${INFO}${YW}Storefront GraphQL:${CL} ${SALEOR_GRAPHQL_URL:-see SALEOR_GRAPHQL_URL}"
 echo -e "${INFO}${YW}Install dir:${CL} ${INSTALL_DIR} (owner ${SERVICE_USER:-heffshop})"
 echo -e "${INFO}${YW}Secrets:${CL} ${COMMON_DIR}/.env.production + secrets/rsa.pem"
 echo -e "${INFO}${YW}Update later:${CL} heffshop --update"
