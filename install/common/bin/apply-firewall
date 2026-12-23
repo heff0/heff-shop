@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# IPv4 and IPv6 host firewall for the heff-shop LXC.
+# Default deny on INPUT. Allow loopback, established, and the LAN shop allowlist.
+# Does not publish Saleor MCP :6010. Does not invent metrics credentials.
+set -euo pipefail
+
+DRY_RUN=0
+if [[ "${1:-}" == "--dry-run" ]]; then
+  DRY_RUN=1
+fi
+
+FIREWALL_ENABLE="${FIREWALL_ENABLE:-yes}"
+FIREWALL_LAN_CIDRS="${FIREWALL_LAN_CIDRS:-192.168.0.0/24,10.30.0.0/24}"
+FIREWALL_LAN_CIDRS_V6="${FIREWALL_LAN_CIDRS_V6:-fe80::/10}"
+FIREWALL_EXTRA_TCP_PORTS="${FIREWALL_EXTRA_TCP_PORTS:-}"
+SSH_PORT="${SSH_PORT:-22}"
+
+# Keep live LAN extras reachable after update. Never add MCP :6010.
+detect_live_extra_ports() {
+  local port extras=""
+  command -v ss >/dev/null 2>&1 || return 0
+  for port in 8002 6020 6021; do
+    if ss -lnt 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
+      extras="${extras:+${extras},}${port}"
+    fi
+  done
+  if [[ -n "$extras" ]]; then
+    if [[ -n "${FIREWALL_EXTRA_TCP_PORTS}" ]]; then
+      FIREWALL_EXTRA_TCP_PORTS="${FIREWALL_EXTRA_TCP_PORTS},${extras}"
+    else
+      FIREWALL_EXTRA_TCP_PORTS="$extras"
+    fi
+  fi
+}
+detect_live_extra_ports
+
+case "$FIREWALL_ENABLE" in
+  no | NO | false | FALSE | 0 | off | OFF)
+    echo "Firewall apply skipped (FIREWALL_ENABLE=${FIREWALL_ENABLE})"
+    exit 0
+    ;;
+esac
+
+if [[ ${EUID:-0} -ne 0 && "$DRY_RUN" -eq 0 ]]; then
+  echo "apply-firewall needs root" >&2
+  exit 1
+fi
+
+split_csv() {
+  local csv=$1
+  local IFS=,
+  # shellcheck disable=SC2086
+  set -- $csv
+  printf '%s\n' "$@"
+}
+
+shop_ports() {
+  printf '%s\n' \
+    "${SSH_PORT}" \
+    "${STOREFRONT_PORT:-3000}" \
+    "${API_PORT:-8000}" \
+    "${DASHBOARD_PORT:-9000}" \
+    "${HEALTH_PORT:-9080}" \
+    "${NODE_EXPORTER_PORT:-9100}" \
+    "${SALEOR_METRICS_PORT:-8889}" \
+    "${POSTGRES_EXPORTER_PORT:-9187}"
+  if [[ -n "${FIREWALL_EXTRA_TCP_PORTS:-}" ]]; then
+    split_csv "$FIREWALL_EXTRA_TCP_PORTS"
+  fi
+}
+
+published_ports() {
+  printf '%s\n' \
+    "${STOREFRONT_PORT:-3000}" \
+    "${API_PORT:-8000}" \
+    "${DASHBOARD_PORT:-9000}" \
+    "${HEALTH_PORT:-9080}" \
+    "${NODE_EXPORTER_PORT:-9100}" \
+    "${SALEOR_METRICS_PORT:-8889}" \
+    "${POSTGRES_EXPORTER_PORT:-9187}"
+  if [[ -n "${FIREWALL_EXTRA_TCP_PORTS:-}" ]]; then
+    split_csv "$FIREWALL_EXTRA_TCP_PORTS"
+  fi
+}
+
+run() {
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'dry-run:'
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  "$@"
+}
+
+have_iptables() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+ensure_chain() {
+  local ipt=$1 chain=$2
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    run "$ipt" -N "$chain"
+    run "$ipt" -F "$chain"
+    return 0
+  fi
+  if ! "$ipt" -nL "$chain" >/dev/null 2>&1; then
+    "$ipt" -N "$chain"
+  else
+    "$ipt" -F "$chain"
+  fi
+}
+
+ensure_jump() {
+  local ipt=$1 parent=$2 chain=$3
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    run "$ipt" -I "$parent" 1 -j "$chain"
+    return 0
+  fi
+  if ! "$ipt" -C "$parent" -j "$chain" >/dev/null 2>&1; then
+    "$ipt" -I "$parent" 1 -j "$chain"
+  fi
+}
+
+fill_input_chain() {
+  local ipt=$1 family=$2
+  local cidr port cidrs
+  run "$ipt" -A HEFFSHOP-IN -i lo -j ACCEPT
+  run "$ipt" -A HEFFSHOP-IN -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  if [[ "$family" == "v6" ]]; then
+    run "$ipt" -A HEFFSHOP-IN -p ipv6-icmp -j ACCEPT
+  else
+    run "$ipt" -A HEFFSHOP-IN -p icmp -j ACCEPT
+  fi
+  cidrs=$FIREWALL_LAN_CIDRS
+  [[ "$family" == "v6" ]] && cidrs=$FIREWALL_LAN_CIDRS_V6
+  while IFS= read -r cidr; do
+    [[ -n "$cidr" ]] || continue
+    while IFS= read -r port; do
+      [[ -n "$port" ]] || continue
+      [[ "$port" == "6010" ]] && continue
+      run "$ipt" -A HEFFSHOP-IN -p tcp -s "$cidr" --dport "$port" -j ACCEPT
+    done < <(shop_ports)
+  done < <(split_csv "$cidrs")
+  run "$ipt" -A HEFFSHOP-IN -j DROP
+}
+
+fill_docker_chain() {
+  local ipt=$1 family=$2
+  local cidr port cidrs
+  if [[ "$DRY_RUN" -eq 0 ]] && ! "$ipt" -nL DOCKER-USER >/dev/null 2>&1; then
+    echo "${ipt}: DOCKER-USER missing — skip Docker publish filter" >&2
+    return 0
+  fi
+  ensure_chain "$ipt" HEFFSHOP-DOCKER
+  run "$ipt" -A HEFFSHOP-DOCKER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+  cidrs=$FIREWALL_LAN_CIDRS
+  [[ "$family" == "v6" ]] && cidrs=$FIREWALL_LAN_CIDRS_V6
+  while IFS= read -r cidr; do
+    [[ -n "$cidr" ]] || continue
+    run "$ipt" -A HEFFSHOP-DOCKER -s "$cidr" -j RETURN
+  done < <(split_csv "$cidrs")
+  # Restrict published shop ports from non-LAN sources. Leave other Docker
+  # forwards alone so container networking keeps working.
+  while IFS= read -r port; do
+    [[ -n "$port" ]] || continue
+    [[ "$port" == "6010" ]] && continue
+    run "$ipt" -A HEFFSHOP-DOCKER -p tcp --dport "$port" -j DROP
+  done < <(published_ports)
+  run "$ipt" -A HEFFSHOP-DOCKER -j RETURN
+  ensure_jump "$ipt" DOCKER-USER HEFFSHOP-DOCKER
+}
+
+apply_family() {
+  local ipt=$1 family=$2
+  have_iptables "$ipt" || {
+    echo "${ipt} not available — skip ${family} firewall" >&2
+    return 0
+  }
+  ensure_chain "$ipt" HEFFSHOP-IN
+  fill_input_chain "$ipt" "$family"
+  ensure_jump "$ipt" INPUT HEFFSHOP-IN
+  run "$ipt" -P INPUT DROP
+  fill_docker_chain "$ipt" "$family"
+}
+
+apply_family iptables v4
+apply_family ip6tables v6
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  if command -v netfilter-persistent >/dev/null 2>&1; then
+    netfilter-persistent save >/dev/null 2>&1 || true
+  elif [[ -d /etc/iptables ]]; then
+    iptables-save >/etc/iptables/rules.v4 2>/dev/null || true
+    ip6tables-save >/etc/iptables/rules.v6 2>/dev/null || true
+  fi
+fi
+
+echo "Applied IPv4/IPv6 LAN firewall (MCP :6010 not opened)"

@@ -27,6 +27,7 @@ _bootstrap_common_libs() {
     return 0
   fi
   _load_raw "install/common/lib/defaults.sh"
+  _load_raw "install/common/lib/envfile.sh"
   _load_raw "install/common/lib/guided-config.sh"
   _load_raw "install/common/lib/deploy.sh"
 }

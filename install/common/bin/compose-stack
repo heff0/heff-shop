@@ -3,8 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bin="${CONTAINER_BIN:-docker}"
+files=(-f docker-compose.yml)
+if [[ -f docker-compose.override.yml ]]; then
+  files+=(-f docker-compose.override.yml)
+fi
 case "${1:-up}" in
-  up) exec "$bin" compose -f docker-compose.yml --env-file .env.production up -d --remove-orphans ;;
-  down) exec "$bin" compose -f docker-compose.yml --env-file .env.production down ;;
-  *) exec "$bin" compose -f docker-compose.yml --env-file .env.production "$@" ;;
+  up) exec "$bin" compose "${files[@]}" --env-file .env.production up -d --remove-orphans ;;
+  down) exec "$bin" compose "${files[@]}" --env-file .env.production down ;;
+  *) exec "$bin" compose "${files[@]}" --env-file .env.production "$@" ;;
 esac

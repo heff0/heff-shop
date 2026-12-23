@@ -37,7 +37,8 @@ heffshop --update --verbose
 - This LXC keeps PostgreSQL (`heffshop-db`) and media (`heffshop-media`)
 - Coolify staging uses its **own** database — do not point staging at this CT
 - Image tags follow the checked-out `saleor-platform` submodule
-- Storefront is built from the `saleor-storefront` submodule
+- Storefront is built from a deploy-time copy of the `saleor-storefront` submodule with restricted image hosts
+- Install and update apply Compose `no-new-privileges` and an IPv4/IPv6 LAN firewall. MCP `:6010` stays unpublished
 - Storefront GraphQL URL is `SALEOR_GRAPHQL_URL` (rebuild with `heffshop --rebuild-storefront`)
 - LAN metrics: node `:9100`, Saleor `:8889`, Postgres `:9187`
 - Uptime Kuma: HTTP checks on storefront, API `/health/`, dashboard

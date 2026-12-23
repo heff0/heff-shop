@@ -28,13 +28,54 @@ jobs:
             install/common/bin/heffshop \
             install/common/bin/compose-stack \
             install/common/bin/dump-db \
+            install/common/bin/apply-firewall \
             install/common/saleor-entrypoint.sh \
             scripts/lib/container.sh
       - name: Compose file is present
-        run: test -f install/common/docker-compose.yml
+        run: |
+          test -f install/common/docker-compose.yml
+          grep -q 'no-new-privileges:true' install/common/docker-compose.yml
+          grep -q 'context: ./storefront-build' install/common/docker-compose.yml
+          ! grep -Eq '(^|[[:space:]-])6010:' install/common/docker-compose.yml
+      - name: Dump env parser accepts unquoted calendar
+        run: |
+          bash -n install/common/bin/dump-db
+          tmp="$(mktemp -d)"
+          cat >"${tmp}/backups.env" <<'EOF'
+          DUMP_DIR=/tmp/heffshop-dump-test
+          DUMP_KEEP_DAYS=14
+          DUMP_ONCALENDAR=*-*-* 03:15:00
+          EOF
+          # Unquoted 03:15:00 must not execute when parsed.
+          # shellcheck disable=SC1091
+          source install/common/lib/envfile.sh
+          load_dump_env "" "${tmp}/backups.env"
+          test "${DUMP_ONCALENDAR}" = "*-*-* 03:15:00"
+          test "$(env_file_get "${tmp}/backups.env" DUMP_ONCALENDAR)" = "*-*-* 03:15:00"
+          if bash -c 'set -euo pipefail; set -a; source "$1"; set +a' _ "${tmp}/backups.env"; then
+            echo "expected sourcing an unquoted calendar to fail" >&2
+            exit 1
+          fi
+      - name: Storefront image patch keeps local IPs blocked
+        run: |
+          tmp="$(mktemp)"
+          cat >"$tmp" <<'EOF'
+          const config = {
+            images: {
+              remotePatterns: [{ hostname: "*" }],
+            },
+          };
+          export default config;
+          EOF
+          python3 install/common/lib/patch-storefront-images.py "$tmp" --host shop.heff.industries --unoptimized
+          grep -q 'hostname: "shop.heff.industries"' "$tmp"
+          grep -q 'dangerouslyAllowLocalIP: false' "$tmp"
+          grep -q 'unoptimized: true' "$tmp"
+          ! grep -q 'hostname: "*"' "$tmp"
       - name: Submodules stay pointers
         run: |
           git submodule status || true
           test -f .gitmodules
           grep -q saleor-platform .gitmodules
           grep -q saleor-storefront .gitmodules
+          git diff --quiet HEAD -- saleor-platform saleor-storefront .gitmodules

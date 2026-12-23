@@ -74,10 +74,10 @@ require_install() {
 }
 
 load_env() {
-  set -a
-  # shellcheck disable=SC1090
-  source "$ENV_FILE"
-  set +a
+  # Parse instead of sourcing so unquoted DUMP_ONCALENDAR cannot run as a command.
+  # shellcheck disable=SC1091
+  source "${COMPOSE_DIR}/lib/envfile.sh"
+  load_env_file "$ENV_FILE"
 }
 
 container_bin() {
@@ -94,6 +94,8 @@ source_deploy() {
   export PLATFORM_DIR STOREFRONT_DIR SECRETS_DIR
   # shellcheck disable=SC1091
   source "${COMPOSE_DIR}/lib/defaults.sh"
+  # shellcheck disable=SC1091
+  source "${COMPOSE_DIR}/lib/envfile.sh"
   # shellcheck disable=SC1091
   source "${COMPOSE_DIR}/lib/deploy.sh"
 }

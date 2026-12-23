@@ -7,6 +7,16 @@ if ! declare -F msg_ok >/dev/null 2>&1; then
   msg_error() { echo "[!!] $*" >&2; }
 fi
 
+if ! declare -F load_env_file >/dev/null 2>&1; then
+  if [[ -f "${COMMON_DIR:-}/lib/envfile.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "${COMMON_DIR}/lib/envfile.sh"
+  elif [[ -n "${BASH_SOURCE[0]:-}" && -f "$(dirname "${BASH_SOURCE[0]}")/envfile.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "$(dirname "${BASH_SOURCE[0]}")/envfile.sh"
+  fi
+fi
+
 verbose_enabled() {
   case "${VERBOSE:-no}" in
     yes | YES | true | TRUE | 1 | on | ON) return 0 ;;
@@ -127,11 +137,7 @@ upsert_env_var() {
   ' "$file" >"$tmp" && mv "$tmp" "$file"
 }
 
-env_file_get() {
-  local file=$1 key=$2
-  [[ -f "$file" ]] || return 0
-  grep -E "^${key}=" "$file" 2>/dev/null | head -1 | cut -d= -f2- || true
-}
+# env_file_get / load_env_file live in envfile.sh and parse instead of sourcing.
 
 host_from_url() {
   local url=$1
@@ -340,6 +346,11 @@ POSTGRES_EXPORTER_PORT=${POSTGRES_EXPORTER_PORT:-9187}
 SALEOR_METRICS_PORT=${SALEOR_METRICS_PORT:-8889}
 DUMP_DIR=${DUMP_DIR:-/var/backups/heffshop}
 DUMP_KEEP_DAYS=${DUMP_KEEP_DAYS:-14}
+DUMP_ONCALENDAR="${DUMP_ONCALENDAR:-*-*-* 03:15:00}"
+MEDIA_IMAGE_HOST=${MEDIA_IMAGE_HOST:-shop.heff.industries}
+FIREWALL_ENABLE=${FIREWALL_ENABLE:-yes}
+FIREWALL_LAN_CIDRS=${FIREWALL_LAN_CIDRS:-192.168.0.0/24,10.30.0.0/24}
+FIREWALL_LAN_CIDRS_V6=${FIREWALL_LAN_CIDRS_V6:-fe80::/10}
 OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-saleor}
 OTEL_TRACES_EXPORTER=${OTEL_TRACES_EXPORTER:-otlp}
 OTEL_METRICS_EXPORTER=${OTEL_METRICS_EXPORTER:-otlp}
@@ -397,7 +408,11 @@ sync_submodules() {
 }
 
 compose() {
-  "$CONTAINER_BIN" compose -f docker-compose.yml --env-file .env.production "$@"
+  local -a files=(-f docker-compose.yml)
+  if [[ -f docker-compose.override.yml ]]; then
+    files+=(-f docker-compose.override.yml)
+  fi
+  "$CONTAINER_BIN" compose "${files[@]}" --env-file .env.production "$@"
 }
 
 wait_for_api() {
@@ -445,9 +460,119 @@ maybe_populatedb() {
   fi
 }
 
+ipv4_is_public() {
+  local ip=$1 a b c d
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  IFS=. read -r a b c d <<<"$ip"
+  [[ "$a" -eq 0 || "$a" -eq 10 || "$a" -eq 127 ]] && return 1
+  [[ "$a" -eq 169 && "$b" -eq 254 ]] && return 1
+  [[ "$a" -eq 192 && "$b" -eq 168 ]] && return 1
+  [[ "$a" -eq 172 && "$b" -ge 16 && "$b" -le 31 ]] && return 1
+  [[ "$a" -eq 100 && "$b" -ge 64 && "$b" -le 127 ]] && return 1
+  [[ "$a" -ge 224 ]] && return 1
+  return 0
+}
+
+ipv6_is_public() {
+  local ip=${1,,}
+  [[ "$ip" == *:* ]] || return 1
+  [[ "$ip" == "::1" || "$ip" == "::" ]] && return 1
+  [[ "$ip" == fe80:* || "$ip" == fc* || "$ip" == fd* ]] && return 1
+  return 0
+}
+
+resolve_host_addrs() {
+  local host=$1
+  if command -v getent >/dev/null 2>&1; then
+    getent ahosts "$host" 2>/dev/null | awk '{print $1}' | awk 'NF && !seen[$0]++'
+    return 0
+  fi
+  return 0
+}
+
+# Copy the storefront submodule into a deploy-time build context and restrict
+# Next image hosts. Does not change submodule pointers or contents.
+prepare_storefront_build() {
+  local src="${STOREFRONT_DIR}"
+  local dest="${COMMON_DIR}/storefront-build"
+  local cfg host media_host extra_host public_ip="" addr unoptimized=0
+  local -a patch_hosts=()
+
+  [[ -f "${src}/Dockerfile" && -f "${src}/next.config.js" ]] || {
+    msg_error "Storefront submodule is missing Dockerfile or next.config.js"
+    return 1
+  }
+  if ! command -v python3 >/dev/null 2>&1; then
+    if [[ ${EUID:-0} -eq 0 ]]; then
+      apt-get install -y python3 >/dev/null
+    fi
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    msg_error "python3 is required to patch the storefront image config"
+    return 1
+  fi
+
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  tar -C "$src" --exclude .git -cf - . | tar -C "$dest" -xf -
+
+  media_host="${MEDIA_IMAGE_HOST:-shop.heff.industries}"
+  patch_hosts+=("$media_host")
+  extra_host="$(host_from_url "${SALEOR_PUBLIC_URL:-${PUBLIC_API_URL:-}}")"
+  extra_host="${extra_host,,}"
+  if [[ -n "$extra_host" && "$extra_host" != "$media_host" && "$extra_host" != "localhost" && "$extra_host" != "127.0.0.1" && "$extra_host" =~ ^[a-z0-9.-]+$ ]]; then
+    patch_hosts+=("$extra_host")
+  fi
+
+  while IFS= read -r addr; do
+    [[ -n "$addr" ]] || continue
+    if ipv4_is_public "$addr" || ipv6_is_public "$addr"; then
+      public_ip="$addr"
+      break
+    fi
+  done < <(resolve_host_addrs "$media_host")
+
+  if [[ -n "$public_ip" ]]; then
+    unoptimized=0
+    msg_ok "Media host ${media_host} resolves to a public address — storefront will fetch that path"
+  else
+    unoptimized=1
+    msg_ok "Media host ${media_host} is not a public address — serving images without the Next optimizer"
+  fi
+
+  local -a patch_cmd=(python3 "${COMMON_DIR}/lib/patch-storefront-images.py" "${dest}/next.config.js")
+  for host in "${patch_hosts[@]}"; do
+    patch_cmd+=(--host "$host")
+  done
+  if [[ "$unoptimized" -eq 1 ]]; then
+    patch_cmd+=(--unoptimized)
+  fi
+  "${patch_cmd[@]}"
+
+  write_storefront_compose_override "$media_host" "$public_ip"
+}
+
+write_storefront_compose_override() {
+  local media_host=$1 public_ip=$2
+  local override="${COMMON_DIR}/docker-compose.override.yml"
+  if [[ -n "$public_ip" ]]; then
+    cat >"$override" <<EOF
+# Generated at deploy. Pins the storefront media host to a public address
+# so the Next optimizer can fetch photos with dangerouslyAllowLocalIP left off.
+services:
+  storefront:
+    extra_hosts:
+      - "${media_host}:${public_ip}"
+EOF
+  else
+    rm -f "$override"
+  fi
+}
+
 compose_build_storefront() {
   export DOCKER_BUILDKIT=1
   export COMPOSE_DOCKER_CLI_BUILD=1
+  prepare_storefront_build
   local interval="${BUILD_HEARTBEAT_SECS:-20}"
   local progress=quiet
   if verbose_enabled; then
@@ -460,7 +585,11 @@ compose_build_storefront() {
   if [[ "$CONTAINER_BIN" == docker ]]; then
     build_cmd+=(--progress "$progress")
   fi
-  build_cmd+=(-f docker-compose.yml --env-file .env.production build "$@" storefront)
+  build_cmd+=(-f docker-compose.yml)
+  if [[ -f docker-compose.override.yml ]]; then
+    build_cmd+=(-f docker-compose.override.yml)
+  fi
+  build_cmd+=(--env-file .env.production build "$@" storefront)
 
   run_logged "building storefront" "$interval" -- "${build_cmd[@]}"
 }
@@ -501,16 +630,19 @@ EOF
   systemctl enable -q --now shop
 
   local cli="${INSTALL_DIR}/install/common/bin/heffshop"
-  chmod +x "$cli" "${COMMON_DIR}/bin/compose-stack" "${INSTALL_DIR}/install/update.sh" \
+  chmod +x "$cli" "${COMMON_DIR}/bin/compose-stack" "${COMMON_DIR}/bin/dump-db" \
+    "${COMMON_DIR}/bin/apply-firewall" "${INSTALL_DIR}/install/update.sh" \
     "${INSTALL_DIR}/install/postinstall.sh" "${INSTALL_DIR}/install/common/saleor-entrypoint.sh" \
-    "${INSTALL_DIR}/install/common/health/server.py" 2>/dev/null || true
+    "${INSTALL_DIR}/install/common/health/server.py" \
+    "${INSTALL_DIR}/install/common/lib/patch-storefront-images.py" 2>/dev/null || true
   ln -sfn "$cli" /usr/local/bin/heffshop
   printf '%s\n' '#!/bin/sh' 'exec /usr/local/bin/heffshop --update "$@"' >/usr/local/bin/shop-update
   chmod +x /usr/local/bin/shop-update
   install_backups
+  install_firewall
 }
 
-install_backups() {
+rewrite_backups_env() {
   local dump_dir keep calendar backups
   backups="${COMMON_DIR}/backups.env"
   dump_dir="${DUMP_DIR:-/var/backups/heffshop}"
@@ -525,17 +657,23 @@ install_backups() {
     keep="${keep:-${DUMP_KEEP_DAYS:-14}}"
     calendar="${calendar:-${DUMP_ONCALENDAR:-*-*-* 03:15:00}}"
   fi
-  mkdir -p "$dump_dir"
-  chmod 700 "$dump_dir"
-  if [[ ! -f "$backups" ]]; then
-    cat >"$backups" <<EOF
+  mkdir -p "$dump_dir" 2>/dev/null || true
+  chmod 700 "$dump_dir" 2>/dev/null || true
+  cat >"$backups" <<EOF
 # Dump destination is configurable. JJ has not named off-box storage yet.
 DUMP_DIR=${dump_dir}
 DUMP_KEEP_DAYS=${keep}
-DUMP_ONCALENDAR=${calendar}
+DUMP_ONCALENDAR="${calendar}"
 EOF
-    chmod 600 "$backups"
-  fi
+  chmod 600 "$backups"
+  DUMP_ONCALENDAR="$calendar"
+  export DUMP_ONCALENDAR
+}
+
+install_backups() {
+  local calendar
+  rewrite_backups_env
+  calendar="${DUMP_ONCALENDAR:-*-*-* 03:15:00}"
   chmod +x "${COMMON_DIR}/bin/dump-db"
   cat >/etc/systemd/system/heffshop-dump.service <<EOF
 [Unit]
@@ -564,6 +702,83 @@ WantedBy=timers.target
 EOF
   systemctl daemon-reload
   systemctl enable -q --now heffshop-dump.timer
+}
+
+install_firewall() {
+  local script="${COMMON_DIR}/bin/apply-firewall"
+  local unit=/etc/systemd/system/heffshop-firewall.service
+  [[ -x "$script" ]] || chmod +x "$script" 2>/dev/null || true
+  [[ -f "$script" ]] || return 0
+  if [[ ${EUID:-0} -ne 0 ]]; then
+    msg_info "Firewall apply needs root — skip"
+    return 0
+  fi
+  cat >"$unit" <<EOF
+[Unit]
+Description=heff-shop IPv4/IPv6 LAN firewall
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=INSTALL_DIR=${INSTALL_DIR}
+EnvironmentFile=-${COMMON_DIR}/.env.production
+ExecStart=${script}
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  if "$script"; then
+    systemctl enable -q heffshop-firewall.service
+    msg_ok "IPv4/IPv6 LAN firewall applied (MCP :6010 not opened)"
+  else
+    msg_error "Firewall apply failed — shop stack is otherwise unchanged"
+  fi
+}
+
+# Safe live-adjacent checks. Never print secret values. Never lock out staff.
+apply_safe_host_hardening() {
+  local stripe_auth="/opt/saleor-apps/apps/stripe/.saleor-app-auth.json"
+  if [[ -f "$stripe_auth" ]]; then
+    chmod 600 "$stripe_auth" 2>/dev/null || true
+    msg_ok "Stripe app auth file mode set to 600 (value not printed)"
+  fi
+  if [[ -d /opt/saleor-apps ]]; then
+    find /opt/saleor-apps -type d -perm -0002 -exec chmod o-w {} + 2>/dev/null || true
+  fi
+}
+
+report_post_update_followups() {
+  local stripe_auth="/opt/saleor-apps/apps/stripe/.saleor-app-auth.json"
+  echo "Post-update follow-ups (no secret values):"
+  if command -v ss >/dev/null 2>&1 && ss -lnt 2>/dev/null | grep -q ':6010 '; then
+    echo "  MCP :6010 is listening. Update does not change MCP auth or publish :6010."
+  else
+    echo "  MCP :6010 auth is a live-only step if that proxy is installed."
+  fi
+  if [[ -f "$stripe_auth" ]]; then
+    echo "  Stripe app auth file is present; mode is now 600 if the update could chmod it."
+  else
+    echo "  Stripe app auth file was not found at the documented path."
+  fi
+  echo "  Saleor superuser replacement stays a staff-safe manual step."
+  echo "  Valkey password, metrics scrape auth, and the Stalwart certificate stay JJ choices."
+  echo "  Confirm dumps: heffshop --dump and ls /var/backups/heffshop"
+  echo "  Keep PLAYGROUND_ENABLED=False and allowStorefrontTraffic on."
+}
+
+quote_runtime_dump_calendar() {
+  local env_file="${COMMON_DIR}/.env.production"
+  local calendar
+  [[ -f "$env_file" ]] || return 0
+  calendar="$(env_file_get "$env_file" DUMP_ONCALENDAR)"
+  calendar="${calendar:-${DUMP_ONCALENDAR:-*-*-* 03:15:00}}"
+  upsert_env_var "$env_file" DUMP_ONCALENDAR "\"${calendar}\""
+  upsert_env_var "$env_file" PLAYGROUND_ENABLED "False"
+  upsert_env_var "$env_file" MEDIA_IMAGE_HOST "${MEDIA_IMAGE_HOST:-shop.heff.industries}"
+  chmod 600 "$env_file"
 }
 
 cleanup_project_docker() {
@@ -613,6 +828,7 @@ deploy_stack() {
   ensure_secret_key
   ensure_rsa_key
   write_env_file "$env_file"
+  quote_runtime_dump_calendar
   harden_install_perms
 
   cd "$compose_dir" || return 1
@@ -633,6 +849,8 @@ deploy_stack() {
   install_systemd
   echo "${BRANCH}" >"${compose_dir}/.install-version"
   harden_install_perms
+  apply_safe_host_hardening
+  report_post_update_followups
 
   if [[ -x "${INSTALL_DIR}/install/postinstall.sh" ]]; then
     export INSTALL_DIR
@@ -647,15 +865,9 @@ rebuild_storefront() {
   # shellcheck disable=SC1091
   source "${INSTALL_DIR}/scripts/lib/container.sh"
   require_container
-  set -a
-  # shellcheck disable=SC1091
-  source "${compose_dir}/.env.production"
-  set +a
+  load_env_file "${compose_dir}/.env.production"
   refresh_derived_urls
-  set -a
-  # shellcheck disable=SC1091
-  source "${compose_dir}/.env.production"
-  set +a
+  load_env_file "${compose_dir}/.env.production"
   wait_for_api
   msg_info "Rebuilding storefront for SALEOR_GRAPHQL_URL=${SALEOR_GRAPHQL_URL}"
   compose_build_storefront "$@"
@@ -681,16 +893,13 @@ update_stack() {
   # shellcheck disable=SC1091
   source "${INSTALL_DIR}/scripts/lib/container.sh"
   require_container
-  # Reload env after pin refresh.
-  set -a
-  # shellcheck disable=SC1091
-  source "${compose_dir}/.env.production"
-  set +a
+  # Reload env after pin refresh. Parse instead of sourcing so an unquoted
+  # DUMP_ONCALENDAR cannot execute 03:15:00.
+  load_env_file "${compose_dir}/.env.production"
   refresh_derived_urls
-  set -a
-  # shellcheck disable=SC1091
-  source "${compose_dir}/.env.production"
-  set +a
+  load_env_file "${compose_dir}/.env.production"
+  quote_runtime_dump_calendar
+  load_env_file "${compose_dir}/.env.production"
 
   bring_up_backend
 
@@ -701,10 +910,16 @@ update_stack() {
   if [[ ${EUID:-0} -eq 0 ]]; then
     install_systemd
   else
+    rewrite_backups_env
     systemctl restart shop 2>/dev/null || true
   fi
   echo "${BRANCH}" >"${compose_dir}/.install-version"
   harden_install_perms
+  apply_safe_host_hardening
+  if [[ -x "${COMMON_DIR}/bin/dump-db" ]]; then
+    INSTALL_DIR="$INSTALL_DIR" "${COMMON_DIR}/bin/dump-db" || msg_error "Dump after update failed — run heffshop --dump"
+  fi
+  report_post_update_followups
   msg_ok "Stack updated"
 }
 
@@ -715,7 +930,7 @@ clone_repo() {
   else
     if ! command -v git >/dev/null 2>&1; then
       $STD apt-get update
-      $STD apt-get install -y git ca-certificates openssl curl
+      $STD apt-get install -y git ca-certificates openssl curl python3
     fi
     $STD git clone --branch "$BRANCH" "$REPO" "$INSTALL_DIR"
     git -C "$INSTALL_DIR" config --local --add safe.directory "$INSTALL_DIR" 2>/dev/null || true

@@ -70,6 +70,8 @@ heffshop --rebuild-storefront
 
 The storefront image bakes `NEXT_PUBLIC_*` at build time, so a GraphQL URL change needs that rebuild. `heffshop --update` also rebuilds.
 
+Storefront image hosts are restricted at deploy time to `MEDIA_IMAGE_HOST` (default `shop.heff.industries`). `images.dangerouslyAllowLocalIP` stays false. If that media host resolves to a public address, Compose pins the fetch path with `extra_hosts`. Otherwise the storefront serves product images without the Next optimizer.
+
 Caddy on the GraphQL host should allow `/graphql/`, and also `/media/` and `/thumbnail/` because Saleor puts those URLs in GraphQL responses. Other API paths and the dashboard stay off the public host.
 
 Until `GRAPHQL_PUBLIC_HOST` is named, install sets `SALEOR_GRAPHQL_URL` to the LAN GraphQL URL so the storefront can build. After the public host is live, set `SALEOR_GRAPHQL_URL` to the public URL and run `heffshop --rebuild-storefront`. The storefront build fetches the schema from `SALEOR_GRAPHQL_URL`, so that URL must be reachable from the CT during the rebuild.
@@ -94,7 +96,7 @@ Optional aggregate: `GET /healthz` on `:9080`.
 
 ## Backups
 
-1. **Database dumps** on this CT: `heffshop-dump.timer` runs `install/common/bin/dump-db` (default `03:15` UTC). Files land in `DUMP_DIR` (default `/var/backups/heffshop`). Change `DUMP_DIR`, `DUMP_KEEP_DAYS`, and `DUMP_ONCALENDAR` in `install/common/backups.env` when storage is named. That file wins over `.env.production`. After a schedule change, re-run `heffshop --update` as root so the timer is rewritten. Manual: `heffshop --dump`.
+1. **Database dumps** on this CT: `heffshop-dump.timer` runs `install/common/bin/dump-db` (default `03:15` UTC). Files land in `DUMP_DIR` (default `/var/backups/heffshop`). Change `DUMP_DIR`, `DUMP_KEEP_DAYS`, and `DUMP_ONCALENDAR` in `install/common/backups.env` when storage is named. Keep `DUMP_ONCALENDAR` quoted, for example `"*-*-* 03:15:00"`. Dump and update parse env files instead of sourcing them. That file wins over `.env.production`. After a schedule change, re-run `heffshop --update` as root so the timer is rewritten. Manual: `heffshop --dump`.
 2. **Proxmox CT backups** (`vzdump` / backup job) for the whole LXC, including dump files if they stay on the CT disk.
 
 Keep `secrets/rsa.pem` and `.env.production` with those backups. Postgres is not published off the Compose network.

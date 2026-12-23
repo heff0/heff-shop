@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Scheduled PostgreSQL dump for the product database on this LXC.
 # Destination is DUMP_DIR (default /var/backups/heffshop) until JJ names storage.
+# Env files are parsed, not sourced, so unquoted 03:15:00 is not executed.
 set -euo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-/opt/heff-shop}"
@@ -8,19 +9,9 @@ COMMON_DIR="${INSTALL_DIR}/install/common"
 ENV_FILE="${COMMON_DIR}/.env.production"
 BACKUP_ENV="${COMMON_DIR}/backups.env"
 
-if [[ -f "$ENV_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$ENV_FILE"
-  set +a
-fi
-# backups.env is the configurable dump destination and wins over .env.production.
-if [[ -f "$BACKUP_ENV" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$BACKUP_ENV"
-  set +a
-fi
+# shellcheck disable=SC1091
+source "${COMMON_DIR}/lib/envfile.sh"
+load_dump_env "$ENV_FILE" "$BACKUP_ENV"
 
 DUMP_DIR="${DUMP_DIR:-/var/backups/heffshop}"
 DUMP_KEEP_DAYS="${DUMP_KEEP_DAYS:-14}"

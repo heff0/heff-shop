@@ -5,12 +5,18 @@
 # HEALTH_BIND / METRICS_BIND for LAN scrapes. Caddy and cloudflared are not here.
 # Storefront GraphQL URL is SALEOR_GRAPHQL_URL / NEXT_PUBLIC_SALEOR_API_URL.
 # Unique container_name + volume keys (heffshop-*). Do not set top-level name:.
+# Saleor MCP is not published from this stack.
+
+x-no-new-privileges: &no-new-privileges
+  security_opt:
+    - no-new-privileges:true
 
 services:
   api:
     image: ${SALEOR_IMAGE:?set SALEOR_IMAGE from saleor-platform}
     container_name: heffshop-api
     restart: unless-stopped
+    <<: *no-new-privileges
     entrypoint: ["/bin/sh", "/heffshop/saleor-entrypoint.sh"]
     command:
       [
@@ -72,6 +78,7 @@ services:
     image: ${SALEOR_IMAGE:?set SALEOR_IMAGE from saleor-platform}
     container_name: heffshop-worker
     restart: unless-stopped
+    <<: *no-new-privileges
     entrypoint: ["/bin/sh", "/heffshop/saleor-entrypoint.sh"]
     command:
       [
@@ -114,6 +121,7 @@ services:
     image: ${DASHBOARD_IMAGE:?set DASHBOARD_IMAGE from saleor-platform}
     container_name: heffshop-dashboard
     restart: unless-stopped
+    <<: *no-new-privileges
     ports:
       - "${HTTP_BIND:-0.0.0.0}:${DASHBOARD_PORT:-9000}:80"
     environment:
@@ -125,8 +133,9 @@ services:
     image: heffshop/storefront:latest
     container_name: heffshop-storefront
     restart: unless-stopped
+    <<: *no-new-privileges
     build:
-      context: ../../saleor-storefront
+      context: ./storefront-build
       dockerfile: Dockerfile
       network: host
       args:
@@ -156,6 +165,7 @@ services:
     image: python:3.12-alpine
     container_name: heffshop-health
     restart: unless-stopped
+    <<: *no-new-privileges
     command: ["python", "/app/server.py"]
     ports:
       - "${HEALTH_BIND:-0.0.0.0}:${HEALTH_PORT:-9080}:9080"
@@ -182,6 +192,7 @@ services:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
     container_name: heffshop-postgres-exporter
     restart: unless-stopped
+    <<: *no-new-privileges
     ports:
       - "${METRICS_BIND:-0.0.0.0}:${POSTGRES_EXPORTER_PORT:-9187}:9187"
     environment:
@@ -194,6 +205,7 @@ services:
     image: otel/opentelemetry-collector-contrib:0.122.1
     container_name: heffshop-otel-collector
     restart: unless-stopped
+    <<: *no-new-privileges
     command: ["--config=/etc/otel-collector.yml"]
     ports:
       - "${METRICS_BIND:-0.0.0.0}:${SALEOR_METRICS_PORT:-8889}:8889"
@@ -204,6 +216,7 @@ services:
     image: quay.io/prometheus/node-exporter:v1.9.0
     container_name: heffshop-node-exporter
     restart: unless-stopped
+    <<: *no-new-privileges
     ports:
       - "${METRICS_BIND:-0.0.0.0}:${NODE_EXPORTER_PORT:-9100}:9100"
     command:
@@ -220,6 +233,7 @@ services:
     image: ${POSTGRES_IMAGE:-library/postgres:15-alpine}
     container_name: heffshop-db
     restart: unless-stopped
+    <<: *no-new-privileges
     volumes:
       - heffshop-db:/var/lib/postgresql/data
     environment:
@@ -237,6 +251,7 @@ services:
     image: ${CACHE_IMAGE:-valkey/valkey:8.1-alpine}
     container_name: heffshop-cache
     restart: unless-stopped
+    <<: *no-new-privileges
     volumes:
       - heffshop-cache:/data
     healthcheck:
@@ -250,6 +265,7 @@ services:
     image: axllent/mailpit
     container_name: heffshop-mailpit
     restart: unless-stopped
+    <<: *no-new-privileges
 
 volumes:
   heffshop-db:

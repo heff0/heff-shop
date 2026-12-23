@@ -49,6 +49,15 @@ SALEOR_METRICS_PORT="${SALEOR_METRICS_PORT:-8889}"
 DUMP_DIR="${DUMP_DIR:-/var/backups/heffshop}"
 DUMP_KEEP_DAYS="${DUMP_KEEP_DAYS:-14}"
 DUMP_ONCALENDAR="${DUMP_ONCALENDAR:-*-*-* 03:15:00}"
+# Production storefront media host. Image optimizer stays off local IPs.
+MEDIA_IMAGE_HOST="${MEDIA_IMAGE_HOST:-shop.heff.industries}"
+# Later installs: default-deny IPv4/IPv6, LAN allowlist only. MCP :6010 stays unpublished.
+FIREWALL_ENABLE="${FIREWALL_ENABLE:-yes}"
+FIREWALL_LAN_CIDRS="${FIREWALL_LAN_CIDRS:-192.168.0.0/24,10.30.0.0/24}"
+FIREWALL_LAN_CIDRS_V6="${FIREWALL_LAN_CIDRS_V6:-fe80::/10}"
+FIREWALL_EXTRA_TCP_PORTS="${FIREWALL_EXTRA_TCP_PORTS:-}"
+PLAYGROUND_ENABLED="${PLAYGROUND_ENABLED:-False}"
+HTTP_IP_FILTER_ENABLED="${HTTP_IP_FILTER_ENABLED:-True}"
 OTEL_TRACES_EXPORTER="${OTEL_TRACES_EXPORTER:-otlp}"
 OTEL_METRICS_EXPORTER="${OTEL_METRICS_EXPORTER:-otlp}"
 OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}"
@@ -70,12 +79,16 @@ source_common_libs() {
     # shellcheck disable=SC1090
     source <(curl -fsSL "${COMMON_RAW}/lib/defaults.sh")
     # shellcheck disable=SC1090
+    source <(curl -fsSL "${COMMON_RAW}/lib/envfile.sh")
+    # shellcheck disable=SC1090
     source <(curl -fsSL "${COMMON_RAW}/lib/guided-config.sh")
     # shellcheck disable=SC1090
     source <(curl -fsSL "${COMMON_RAW}/lib/deploy.sh")
   else
     # shellcheck disable=SC1091
     source "${COMMON_DIR}/lib/defaults.sh"
+    # shellcheck disable=SC1091
+    source "${COMMON_DIR}/lib/envfile.sh"
     # shellcheck disable=SC1091
     source "${COMMON_DIR}/lib/guided-config.sh"
     # shellcheck disable=SC1091

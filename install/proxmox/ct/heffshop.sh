@@ -53,12 +53,11 @@ function update_script() {
   # shellcheck disable=SC1091
   source "${COMMON_DIR}/lib/defaults.sh"
   # shellcheck disable=SC1091
+  source "${COMMON_DIR}/lib/envfile.sh"
+  # shellcheck disable=SC1091
   source "${COMMON_DIR}/lib/deploy.sh"
   if [[ -f "${COMMON_DIR}/.env.production" ]]; then
-    set -a
-    # shellcheck disable=SC1091
-    source "${COMMON_DIR}/.env.production"
-    set +a
+    load_env_file "${COMMON_DIR}/.env.production"
   fi
 
   update_stack

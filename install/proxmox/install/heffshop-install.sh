@@ -41,6 +41,7 @@ _load_raw() {
 }
 
 _load_raw "install/common/lib/defaults.sh"
+_load_raw "install/common/lib/envfile.sh"
 _load_raw "install/common/lib/guided-config.sh"
 _load_raw "install/common/lib/deploy.sh"
 
@@ -62,7 +63,7 @@ setup_docker
 msg_ok "Installed Docker"
 
 msg_info "Installing git"
-$STD apt-get install -y git ca-certificates openssl curl
+$STD apt-get install -y git ca-certificates openssl curl python3
 msg_ok "Installed git"
 
 guided_config
@@ -74,6 +75,8 @@ export STOREFRONT_DIR="${INSTALL_DIR}/saleor-storefront"
 export SECRETS_DIR="${COMMON_DIR}/secrets"
 # shellcheck disable=SC1091
 source "${COMMON_DIR}/lib/defaults.sh"
+# shellcheck disable=SC1091
+source "${COMMON_DIR}/lib/envfile.sh"
 # shellcheck disable=SC1091
 source "${COMMON_DIR}/lib/guided-config.sh"
 # shellcheck disable=SC1091

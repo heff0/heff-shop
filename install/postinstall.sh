@@ -92,6 +92,8 @@ print_security_report() {
   echo "  Uptime Kuma: HTTP checks on storefront, API /health/, dashboard. No push heartbeat."
   echo "  Dump destination: ${DUMP_DIR:-/var/backups/heffshop} (change DUMP_DIR when storage is named)."
   echo "  Also keep Proxmox CT backups (vzdump) for this LXC."
+  echo "  Keep DUMP_ONCALENDAR quoted. Playground stays off. allowStorefrontTraffic stays on."
+  echo "  MCP :6010 stays unpublished. Storefront images keep dangerouslyAllowLocalIP false."
 }
 
 if [[ "$SECURITY" -eq 1 ]]; then
