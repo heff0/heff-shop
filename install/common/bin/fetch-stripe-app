@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Fetch official Saleor Stripe 2.16.9 at the pinned saleor/apps commit.
+# saleor/apps is a large multi-app monorepo. A host fetch of one commit is
+# smaller than adding that whole repo as a submodule, and the SHA stays pinned.
+# Does not change saleor-platform or saleor-storefront pointers.
+set -euo pipefail
+
+INSTALL_DIR="${INSTALL_DIR:-/opt/heff-shop}"
+COMMON_DIR="${COMMON_DIR:-${INSTALL_DIR}/install/common}"
+# shellcheck disable=SC1091
+source "${COMMON_DIR}/lib/defaults.sh"
+
+repo="${SALEOR_APPS_REPO:-https://github.com/saleor/apps.git}"
+commit="${SALEOR_APPS_COMMIT:?set SALEOR_APPS_COMMIT}"
+version="${STRIPE_APP_VERSION:-2.16.9}"
+dest="${COMMON_DIR}/stripe/saleor-apps"
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "git is required to fetch the pinned Stripe app" >&2
+  exit 1
+fi
+
+mkdir -p "${COMMON_DIR}/stripe"
+
+if [[ -d "${dest}/.git" ]]; then
+  current="$(git -C "$dest" rev-parse HEAD 2>/dev/null || true)"
+  if [[ "$current" == "$commit" && -f "${dest}/apps/stripe/package.json" ]]; then
+    found="$(grep -E '"version":' "${dest}/apps/stripe/package.json" | head -1 || true)"
+    if [[ "$found" == *"\"${version}\""* ]]; then
+      echo "Stripe app source already at ${commit} (${version})"
+      exit 0
+    fi
+  fi
+fi
+
+rm -rf "$dest"
+mkdir -p "$dest"
+git -C "$dest" init -q
+git -C "$dest" remote add origin "$repo"
+git -C "$dest" fetch --depth 1 origin "$commit"
+git -C "$dest" checkout -q --detach FETCH_HEAD
+
+got="$(git -C "$dest" rev-parse HEAD)"
+if [[ "$got" != "$commit" ]]; then
+  echo "Fetched Stripe source ${got}, expected ${commit}" >&2
+  exit 1
+fi
+if [[ ! -f "${dest}/apps/stripe/package.json" ]]; then
+  echo "Pinned saleor/apps commit is missing apps/stripe/package.json" >&2
+  exit 1
+fi
+found="$(grep -E '"version":' "${dest}/apps/stripe/package.json" | head -1 || true)"
+if [[ "$found" != *"\"${version}\""* ]]; then
+  echo "Pinned Stripe package is not ${version}" >&2
+  exit 1
+fi
+if [[ ! -f "${dest}/pnpm-lock.yaml" ]]; then
+  echo "Pinned saleor/apps commit is missing pnpm-lock.yaml" >&2
+  exit 1
+fi
+
+echo "Fetched Stripe app ${version} at ${commit}"

@@ -1,23 +1,13 @@
 # Official Saleor Stripe app 2.16.9. Saleor does not publish a production image.
-# Build clones saleor/apps at the pinned commit. Runtime secrets come from stripe.env.
+# Host script fetch-stripe-app places the pinned saleor/apps commit in ./saleor-apps.
+# Runtime secrets come from stripe.env. Build uses placeholders only.
 FROM node:24.14-bookworm AS build
-
-ARG SALEOR_APPS_REPO=https://github.com/saleor/apps.git
-ARG SALEOR_APPS_COMMIT=8ab03458d51e2dd445ebdbcdab192e7244d68582
 
 ENV HUSKY=0
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends git ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /src
-RUN git init \
-  && git remote add origin "${SALEOR_APPS_REPO}" \
-  && git fetch --depth 1 origin "${SALEOR_APPS_COMMIT}" \
-  && git checkout --detach FETCH_HEAD \
-  && rm -rf .git
+COPY saleor-apps /src
 
 RUN corepack enable && corepack prepare pnpm@10.28.1 --activate
 RUN pnpm install --frozen-lockfile

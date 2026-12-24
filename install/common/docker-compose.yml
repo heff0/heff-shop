@@ -256,6 +256,7 @@ services:
     image: ${DYNAMODB_IMAGE:-amazon/dynamodb-local:3.3.2}
     container_name: heffshop-dynamodb
     restart: unless-stopped
+    # Never use the image default memory-only mode. Volume data must survive restarts.
     command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
     volumes:
       - heffshop-dynamodb:/home/dynamodblocal/data
@@ -306,8 +307,6 @@ services:
     build:
       context: ./stripe
       dockerfile: Dockerfile
-      args:
-        SALEOR_APPS_COMMIT: ${SALEOR_APPS_COMMIT:-8ab03458d51e2dd445ebdbcdab192e7244d68582}
     ports:
       - "${HTTP_BIND:-0.0.0.0}:${STRIPE_PORT:-6020}:3000"
     env_file:

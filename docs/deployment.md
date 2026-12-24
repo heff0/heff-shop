@@ -53,15 +53,17 @@ Named hosts:
 
 ## Stripe app and DynamoDB
 
-The official Saleor Stripe app `2.16.9` runs in Compose as `heffshop-stripe` and is published on `:6020` for Caddy. DynamoDB Local runs as `heffshop-dynamodb` with named volume `heffshop-dynamodb` and a persistent `-dbPath`. DynamoDB has no host port.
+The official Saleor Stripe app `2.16.9` runs in Compose as `heffshop-stripe` and is published on `:6020` for Caddy. The source is fetched by `install/common/bin/fetch-stripe-app` at pinned `saleor/apps` commit `8ab03458d51e2dd445ebdbcdab192e7244d68582`. That commit is tag `saleor-app-payment-stripe@2.16.9`. A host fetch is used instead of a `saleor/apps` submodule because that repo is a large multi-app monorepo and this deploy only builds Stripe. Saleor platform and storefront submodule pointers stay unchanged.
 
-`APL=dynamodb` and `AWS_ENDPOINT_URL=http://dynamodb:8000`. Install and `heffshop --update` start DynamoDB and create table `heffshop-stripe-main` (`PK`/`SK`) if it is missing. Updates never drop that table or volume.
+DynamoDB Local runs as `heffshop-dynamodb` with named volume `heffshop-dynamodb`, `-sharedDb`, and `-dbPath /home/dynamodblocal/data`. The image default in-memory mode is not used. DynamoDB has no host port.
+
+`APL=dynamodb` and `AWS_ENDPOINT_URL=http://dynamodb:8000`. Install, `heffshop --update`, `heffshop --restart`, and systemd start bring DynamoDB and Stripe back on the same volume, table, and `SECRET_KEY`. They create table `heffshop-stripe-main` (`PK`/`SK`) if it is missing. Updates, `compose down`, and restarts never drop that table or volume.
 
 Secrets:
 
 - Saleor secrets stay in `install/common/.env.production` (`600`)
 - Stripe `SECRET_KEY` and dummy DynamoDB Local AWS keys stay in `install/common/stripe.env` (`600`)
-- `SECRET_KEY` is generated only when `stripe.env` has none. Updates reuse it.
+- `SECRET_KEY` is generated only on first install, when `stripe.env` does not exist. Updates, restarts, and shutdown recovery reuse it. Dummy AWS keys stay local to this CT.
 
 `pg_dump` does not include DynamoDB. Keep Proxmox CT backups of this LXC so the Docker volume is retained.
 

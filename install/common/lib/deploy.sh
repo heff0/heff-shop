@@ -444,29 +444,30 @@ stripe_env_get() {
   env_file_get "${COMMON_DIR}/stripe.env" "$1"
 }
 
-# Stripe SECRET_KEY is generated only when stripe.env has none. Updates never rotate it.
+# Stripe SECRET_KEY is generated only when stripe.env does not exist. Updates never rotate it.
 ensure_stripe_env() {
   local stripe_env="${COMMON_DIR}/stripe.env"
-  local secret_key aws_id aws_secret
+  local secret_key aws_id aws_secret new_secret_key
 
   ensure_stripe_app_urls
   mkdir -p "$COMMON_DIR"
 
+  new_secret_key=""
   if [[ -f "$stripe_env" ]]; then
     secret_key="$(stripe_env_get SECRET_KEY)"
+    new_secret_key="$(stripe_env_get NEW_SECRET_KEY)"
     aws_id="$(stripe_env_get AWS_ACCESS_KEY_ID)"
     aws_secret="$(stripe_env_get AWS_SECRET_ACCESS_KEY)"
+    if [[ -z "$secret_key" ]]; then
+      msg_error "stripe.env exists but SECRET_KEY is missing. Refusing to rotate it."
+      return 1
+    fi
+    msg_ok "Reusing existing Stripe app SECRET_KEY"
   else
-    secret_key=""
+    secret_key="$(openssl rand -hex 32)"
     aws_id=""
     aws_secret=""
-  fi
-
-  if [[ -z "$secret_key" ]]; then
-    secret_key="$(openssl rand -hex 32)"
     msg_ok "Generated Stripe app SECRET_KEY"
-  else
-    msg_ok "Reusing existing Stripe app SECRET_KEY"
   fi
   if [[ -z "$aws_id" ]]; then
     aws_id="$(random_alnum 20)"
@@ -479,6 +480,7 @@ ensure_stripe_env() {
 # Generated on this host. Do not commit. Stripe SECRET_KEY is kept across updates.
 APL=dynamodb
 SECRET_KEY=${secret_key}
+${new_secret_key:+NEW_SECRET_KEY=${new_secret_key}}
 AWS_REGION=${AWS_REGION:-localhost}
 AWS_ACCESS_KEY_ID=${aws_id}
 AWS_SECRET_ACCESS_KEY=${aws_secret}
@@ -514,7 +516,39 @@ ensure_dynamodb_table() {
   msg_ok "Stripe DynamoDB table ready"
 }
 
+fetch_stripe_app() {
+  msg_info "Fetching pinned Stripe app ${STRIPE_APP_VERSION:-2.16.9}"
+  INSTALL_DIR="$INSTALL_DIR" COMMON_DIR="$COMMON_DIR" "${COMMON_DIR}/bin/fetch-stripe-app"
+  msg_ok "Stripe app source pinned"
+}
+
+# Restart, boot, and shutdown recovery: same volume, table, and SECRET_KEY.
+restore_persistent_stack() {
+  local compose_dir="${COMMON_DIR}"
+  [[ -f "${compose_dir}/.env.production" ]] || return 1
+  cd "$compose_dir" || return 1
+  # shellcheck disable=SC1091
+  source "${INSTALL_DIR}/scripts/lib/container.sh"
+  require_container
+  set -a
+  # shellcheck disable=SC1091
+  source "${compose_dir}/.env.production"
+  set +a
+  if [[ ! -f "${compose_dir}/stripe.env" ]]; then
+    msg_error "Missing ${compose_dir}/stripe.env. Refusing to generate a new Stripe SECRET_KEY on restart."
+    return 1
+  fi
+  ensure_stripe_env
+  harden_install_perms
+  compose --profile init run --rm --no-deps dynamodb-volume-init
+  compose up -d db cache mailpit dynamodb
+  wait_for_dynamodb
+  ensure_dynamodb_table
+  compose up -d --remove-orphans
+}
+
 compose_build_stripe() {
+  fetch_stripe_app
   export DOCKER_BUILDKIT=1
   export COMPOSE_DOCKER_CLI_BUILD=1
   local interval="${BUILD_HEARTBEAT_SECS:-20}"
@@ -652,7 +686,8 @@ EOF
 
   local cli="${INSTALL_DIR}/install/common/bin/heffshop"
   chmod +x "$cli" "${COMMON_DIR}/bin/compose-stack" "${COMMON_DIR}/bin/ensure-dynamodb-table" \
-    "${COMMON_DIR}/bin/ensure-dynamodb-table-inner.sh" "${INSTALL_DIR}/install/update.sh" \
+    "${COMMON_DIR}/bin/ensure-dynamodb-table-inner.sh" "${COMMON_DIR}/bin/fetch-stripe-app" \
+    "${INSTALL_DIR}/install/update.sh" \
     "${INSTALL_DIR}/install/postinstall.sh" "${INSTALL_DIR}/install/common/saleor-entrypoint.sh" \
     "${INSTALL_DIR}/install/common/health/server.py" 2>/dev/null || true
   ln -sfn "$cli" /usr/local/bin/heffshop

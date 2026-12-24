@@ -37,8 +37,8 @@ Usage:
   heffshop -h, --help
 
 The LXC keeps the product database. Coolify staging uses its own database.
-Updates never delete heffshop-db / heffshop-media / heffshop-cache / heffshop-dynamodb volumes.
-Stripe SECRET_KEY in install/common/stripe.env is generated on first install and kept on update.
+Updates, restarts, and shutdown never delete heffshop-db / heffshop-media / heffshop-cache / heffshop-dynamodb volumes.
+Stripe SECRET_KEY in install/common/stripe.env is generated on first install and kept on update, restart, and shutdown recovery.
 Storefront GraphQL URL is SALEOR_GRAPHQL_URL. Change it, then heffshop --rebuild-storefront.
 Default update/rebuild hides migrate and storefront-build logs and prints progress.
 Show the full line-by-line output with --verbose or VERBOSE=yes.
@@ -310,9 +310,8 @@ cmd_restart() {
   container_bin
   load_env
   source_deploy
-  cd "$COMPOSE_DIR"
-  compose up -d --remove-orphans
-  echo "[OK] Restarted"
+  restore_persistent_stack
+  echo "[OK] Restarted DynamoDB and Stripe with the existing volume, table, and SECRET_KEY"
 }
 
 cmd_dump() {

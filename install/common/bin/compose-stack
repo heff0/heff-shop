@@ -1,10 +1,45 @@
 #!/usr/bin/env bash
 # systemd helper for the heff-shop Compose stack.
+# up restores DynamoDB and Stripe from the existing volumes and stripe.env.
+# down never passes -v, so named volumes stay.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-bin="${CONTAINER_BIN:-docker}"
+
+COMMON_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+INSTALL_DIR="${INSTALL_DIR:-$(cd "${COMMON_DIR}/../.." && pwd)}"
+cd "$COMMON_DIR"
+
+# shellcheck disable=SC1091
+source "${COMMON_DIR}/lib/defaults.sh"
+# shellcheck disable=SC1091
+source "${INSTALL_DIR}/scripts/lib/container.sh"
+# shellcheck disable=SC1091
+source "${COMMON_DIR}/lib/deploy.sh"
+
+require_container
+
+refuse_volume_delete() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      -v | --volumes)
+        echo "Refusing to delete Compose volumes, including heffshop-dynamodb." >&2
+        exit 1
+        ;;
+    esac
+  done
+}
+
 case "${1:-up}" in
-  up) exec "$bin" compose -f docker-compose.yml --env-file .env.production up -d --remove-orphans ;;
-  down) exec "$bin" compose -f docker-compose.yml --env-file .env.production down ;;
-  *) exec "$bin" compose -f docker-compose.yml --env-file .env.production "$@" ;;
+  up)
+    restore_persistent_stack
+    ;;
+  down)
+    shift || true
+    refuse_volume_delete "$@"
+    compose down "$@"
+    ;;
+  *)
+    refuse_volume_delete "$@"
+    compose "$@"
+    ;;
 esac
