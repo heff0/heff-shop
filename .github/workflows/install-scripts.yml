@@ -28,10 +28,34 @@ jobs:
             install/common/bin/heffshop \
             install/common/bin/compose-stack \
             install/common/bin/dump-db \
+            install/common/bin/ensure-dynamodb-table \
+            install/common/bin/ensure-dynamodb-table-inner.sh \
+            install/common/bin/fetch-stripe-app \
             install/common/saleor-entrypoint.sh \
             scripts/lib/container.sh
       - name: Compose file is present
         run: test -f install/common/docker-compose.yml
+      - name: DynamoDB stays persistent and unpublished
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path("install/common/docker-compose.yml").read_text()
+          start = text.index("  dynamodb:")
+          end = text.index("  dynamodb-volume-init:")
+          block = text[start:end]
+          assert "ports:" not in block
+          assert "-sharedDb" in block
+          assert "-dbPath" in block
+          assert "-inMemory" not in block.split("command:", 1)[-1]
+          assert "heffshop-dynamodb:/home/dynamodblocal/data" in text
+          assert "AWS_ENDPOINT_URL: http://dynamodb:8000" in text
+          print("dynamodb compose checks ok")
+          PY
+      - name: Shutdown helper refuses volume deletes
+        run: |
+          grep -q 'Refusing to delete Compose volumes' install/common/bin/compose-stack
+          grep -q 'compose down' install/common/bin/compose-stack
+          ! grep -E 'compose down[[:space:]].*-v' install/common/bin/compose-stack
       - name: Submodules stay pointers
         run: |
           git submodule status || true

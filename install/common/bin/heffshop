@@ -37,7 +37,8 @@ Usage:
   heffshop -h, --help
 
 The LXC keeps the product database. Coolify staging uses its own database.
-Updates never delete heffshop-db / heffshop-media volumes.
+Updates, restarts, and shutdown never delete heffshop-db / heffshop-media / heffshop-cache / heffshop-dynamodb volumes.
+Stripe SECRET_KEY in install/common/stripe.env is generated on first install and kept on update, restart, and shutdown recovery.
 Storefront GraphQL URL is SALEOR_GRAPHQL_URL. Change it, then heffshop --rebuild-storefront.
 Default update/rebuild hides migrate and storefront-build logs and prints progress.
 Show the full line-by-line output with --verbose or VERBOSE=yes.
@@ -259,7 +260,7 @@ cmd_cleanup() {
   container_bin
   cleanup_project_docker 0
   harden_install_perms
-  echo "[OK] Cleanup finished (database volumes preserved)"
+  echo "[OK] Cleanup finished (database and DynamoDB volumes preserved)"
 }
 
 cmd_reinstall() {
@@ -278,6 +279,8 @@ cmd_status() {
   echo "Storefront GraphQL: ${SALEOR_GRAPHQL_URL:-${NEXT_PUBLIC_SALEOR_API_URL:-unset}}"
   echo "API (LAN): ${PUBLIC_API_URL:-http://127.0.0.1:${API_PORT:-8000}/}"
   echo "Dashboard (LAN): ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:${DASHBOARD_PORT:-9000}/}"
+  echo "Stripe app: ${STRIPE_APP_URL:-https://stripe.heff.industries} (host port ${STRIPE_PORT:-6020})"
+  echo "DynamoDB: Compose network only (unpublished)"
   echo "Health: http://127.0.0.1:${HEALTH_PORT:-9080}/healthz"
   local dump_dir="${DUMP_DIR:-/var/backups/heffshop}"
   if [[ -f "${COMPOSE_DIR}/backups.env" ]]; then
@@ -307,9 +310,8 @@ cmd_restart() {
   container_bin
   load_env
   source_deploy
-  cd "$COMPOSE_DIR"
-  compose up -d --remove-orphans
-  echo "[OK] Restarted"
+  restore_persistent_stack
+  echo "[OK] Restarted DynamoDB and Stripe with the existing volume, table, and SECRET_KEY"
 }
 
 cmd_dump() {

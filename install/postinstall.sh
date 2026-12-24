@@ -40,6 +40,8 @@ PUBLIC_STOREFRONT_URL=""
 PUBLIC_API_URL=""
 PUBLIC_DASHBOARD_URL=""
 SALEOR_GRAPHQL_URL=""
+STRIPE_APP_URL=""
+STRIPE_PORT=6020
 DUMP_DIR="/var/backups/heffshop"
 BACKUP_ENV="${COMMON_DIR}/backups.env"
 if [[ -f "$ENV_FILE" ]]; then
@@ -52,6 +54,8 @@ if [[ -f "$ENV_FILE" ]]; then
   PUBLIC_API_URL="$(env_get PUBLIC_API_URL)"
   PUBLIC_DASHBOARD_URL="$(env_get PUBLIC_DASHBOARD_URL)"
   SALEOR_GRAPHQL_URL="$(env_get SALEOR_GRAPHQL_URL)"
+  STRIPE_APP_URL="$(env_get STRIPE_APP_URL)"
+  STRIPE_PORT="$(env_get STRIPE_PORT)"
   DUMP_DIR="$(env_get DUMP_DIR)"
 fi
 if [[ -f "$BACKUP_ENV" ]]; then
@@ -70,6 +74,8 @@ print_admin_banner() {
   echo "  Health: http://127.0.0.1:${HEALTH_PORT:-9080}/healthz"
   echo "  Dumps: ${DUMP_DIR:-/var/backups/heffshop} (timer heffshop-dump.timer)"
   echo "  Update later: heffshop --update"
+  echo "  Stripe app: ${STRIPE_APP_URL:-https://stripe.heff.industries} (port ${STRIPE_PORT:-6020})"
+  echo "  DynamoDB: unpublished on the Compose network (volume heffshop-dynamodb)"
   echo "  Caddy / Cloudflare / Homarr / Kuma / Prometheus stay off this LXC."
   echo "  Hookup notes: docs/deployment.md"
 }
@@ -79,13 +85,15 @@ print_secret_locations() {
   echo "--- secret locations (values not printed) ---"
   echo "  Env: ${ENV_FILE}"
   echo "  RSA: ${RSA_KEY}"
+  echo "  Stripe env: ${COMMON_DIR}/stripe.env"
   echo "--- end ---"
 }
 
 print_security_report() {
   echo "Postinstall — security / hookup report (advisory)"
-  echo "  Postgres is unpublished. Coolify staging must not use this database."
-  echo "  Public: storefront and GraphQL, through the existing Cloudflare tunnel and Caddy host."
+  echo "  Postgres and DynamoDB are unpublished. Coolify staging must not use this database or DynamoDB volume."
+  echo "  Public: storefront, GraphQL, and Stripe app host, through the existing Cloudflare tunnel and Caddy host."
+  echo "  Stripe reaches DynamoDB at http://dynamodb:8000. Keep install/common/stripe.env chmod 600."
   echo "  GraphQL exposure is SALEOR_GRAPHQL_URL. Change it and run heffshop --rebuild-storefront."
   echo "  Dashboard and API routes other than GraphQL/media stay on the LAN."
   echo "  Prometheus scrapes LAN :9100 (host), :8889 (Saleor), :9187 (database)."

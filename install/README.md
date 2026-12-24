@@ -34,7 +34,8 @@ heffshop --update --verbose
 
 ## Shared behavior
 
-- This LXC keeps PostgreSQL (`heffshop-db`) and media (`heffshop-media`)
+- This LXC keeps PostgreSQL (`heffshop-db`), media (`heffshop-media`), and unpublished Stripe DynamoDB (`heffshop-dynamodb`)
+- Official Stripe app `2.16.9` runs in Compose on `:6020` and reaches DynamoDB at `http://dynamodb:8000`
 - Coolify staging uses its **own** database — do not point staging at this CT
 - Image tags follow the checked-out `saleor-platform` submodule
 - Storefront is built from the `saleor-storefront` submodule

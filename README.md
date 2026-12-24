@@ -26,14 +26,14 @@ Inside the CT:
 heffshop --update
 ```
 
-That pulls this repo, checks out the recorded submodule commits, refreshes image tags from `saleor-platform`, migrates the database, and rebuilds the storefront. Volumes are kept.
+That pulls this repo, checks out the recorded submodule commits, refreshes image tags from `saleor-platform`, migrates the database, rebuilds the storefront and Stripe app, and keeps volumes including unpublished DynamoDB (`heffshop-dynamodb`).
 
 A scheduled GitHub Action on `main` fast-forwards the submodule pointers from `saleor/saleor-platform` and `heff0/saleor-storefront`. After that commit lands, update the CT.
 
 ## Hookups (not installed in this LXC)
 
-- **Caddy** on the existing Caddy host proxies the storefront and GraphQL to this CT.
-- **Cloudflare tunnel** on the existing tunnel host publishes the storefront and GraphQL.
+- **Caddy** on the existing Caddy host proxies the storefront, GraphQL, and Stripe app to this CT. DynamoDB is not proxied.
+- **Cloudflare tunnel** on the existing tunnel host publishes the storefront, GraphQL, and Stripe app.
 - **`SALEOR_GRAPHQL_URL`** is the storefront GraphQL setting. Change it and run `heffshop --rebuild-storefront`.
 - **Uptime Kuma** HTTP-checks storefront, API `/health/`, and dashboard.
 - **Prometheus** scrapes CT host, Saleor app, and database metrics on the LAN.

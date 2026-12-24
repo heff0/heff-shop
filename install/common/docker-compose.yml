@@ -1,6 +1,7 @@
 # Production Saleor stack for heff-shop.
 # Image tags come from .env.production (parsed from the saleor-platform submodule).
-# Postgres, Valkey, and Mailpit stay on the Compose network — never published.
+# Postgres, Valkey, Mailpit, and DynamoDB stay on the Compose network — never published.
+# Stripe 2.16.9 joins that network and reaches DynamoDB at http://dynamodb:8000.
 # Coolify staging uses its own database. Health and Prometheus exporters bind
 # HEALTH_BIND / METRICS_BIND for LAN scrapes. Caddy and cloudflared are not here.
 # Storefront GraphQL URL is SALEOR_GRAPHQL_URL / NEXT_PUBLIC_SALEOR_API_URL.
@@ -251,7 +252,94 @@ services:
     container_name: heffshop-mailpit
     restart: unless-stopped
 
+  dynamodb:
+    image: ${DYNAMODB_IMAGE:-amazon/dynamodb-local:3.3.2}
+    container_name: heffshop-dynamodb
+    restart: unless-stopped
+    # Never use the image default memory-only mode. Volume data must survive restarts.
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    volumes:
+      - heffshop-dynamodb:/home/dynamodblocal/data
+    healthcheck:
+      # DynamoDB Local answers GET / with HTTP 400 once it is listening.
+      test:
+        [
+          "CMD-SHELL",
+          "[ \"$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000)\" = \"400\" ]",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 18
+      start_period: 15s
+
+  # Named volumes for a missing image path are created as root. The image user is uid 1000.
+  dynamodb-volume-init:
+    image: ${DYNAMODB_IMAGE:-amazon/dynamodb-local:3.3.2}
+    profiles: ["init"]
+    restart: "no"
+    user: root
+    entrypoint: ["chown", "-R", "1000:1000", "/home/dynamodblocal/data"]
+    volumes:
+      - heffshop-dynamodb:/home/dynamodblocal/data
+
+  dynamodb-init:
+    image: ${AWS_CLI_IMAGE:-amazon/aws-cli:2.32.0}
+    profiles: ["init"]
+    restart: "no"
+    depends_on:
+      dynamodb:
+        condition: service_healthy
+    env_file:
+      - stripe.env
+    environment:
+      AWS_DEFAULT_REGION: ${AWS_REGION:-localhost}
+      AWS_REGION: ${AWS_REGION:-localhost}
+      AWS_ENDPOINT_URL: http://dynamodb:8000
+      DYNAMODB_MAIN_TABLE_NAME: ${DYNAMODB_MAIN_TABLE_NAME:-heffshop-stripe-main}
+    entrypoint: ["/bin/sh", "/ensure-table.sh"]
+    volumes:
+      - ./bin/ensure-dynamodb-table-inner.sh:/ensure-table.sh:ro
+
+  stripe:
+    image: heffshop/stripe:2.16.9
+    container_name: heffshop-stripe
+    restart: unless-stopped
+    build:
+      context: ./stripe
+      dockerfile: Dockerfile
+    ports:
+      - "${HTTP_BIND:-0.0.0.0}:${STRIPE_PORT:-6020}:3000"
+    env_file:
+      - stripe.env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      APL: dynamodb
+      AWS_REGION: localhost
+      AWS_ENDPOINT_URL: http://dynamodb:8000
+      DYNAMODB_MAIN_TABLE_NAME: ${DYNAMODB_MAIN_TABLE_NAME:-heffshop-stripe-main}
+      APP_API_BASE_URL: ${STRIPE_APP_URL}
+      APP_IFRAME_BASE_URL: ${STRIPE_APP_URL}
+      ALLOWED_DOMAIN_PATTERN: ${STRIPE_ALLOWED_DOMAIN_PATTERN}
+    depends_on:
+      dynamodb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/manifest').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 20s
+      timeout: 8s
+      retries: 8
+      start_period: 40s
+
 volumes:
   heffshop-db:
   heffshop-cache:
   heffshop-media:
+  heffshop-dynamodb:
