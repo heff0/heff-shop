@@ -28,6 +28,8 @@ jobs:
             install/common/bin/heffshop \
             install/common/bin/compose-stack \
             install/common/bin/dump-db \
+            install/common/bin/ensure-dynamodb-table \
+            install/common/bin/ensure-dynamodb-table-inner.sh \
             install/common/saleor-entrypoint.sh \
             scripts/lib/container.sh
       - name: Compose file is present

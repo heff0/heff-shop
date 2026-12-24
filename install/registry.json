@@ -23,6 +23,7 @@
         { "port": 3000, "protocol": "tcp", "description": "Storefront — public via existing Caddy + Cloudflare" },
         { "port": 8000, "protocol": "tcp", "description": "Saleor API — LAN, except GraphQL/media published by existing Caddy" },
         { "port": 9000, "protocol": "tcp", "description": "Dashboard — LAN only" },
+        { "port": 6020, "protocol": "tcp", "description": "Stripe app — public via existing Caddy + Cloudflare" },
         { "port": 9080, "protocol": "tcp", "description": "Aggregate health" },
         { "port": 9100, "protocol": "tcp", "description": "node_exporter" },
         { "port": 8889, "protocol": "tcp", "description": "Saleor Prometheus metrics" },

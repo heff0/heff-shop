@@ -92,6 +92,11 @@ harden_install_perms() {
     chmod 400 "$rsa_path"
     chown "${user}:${user}" "$rsa_path"
   fi
+  local stripe_env="${COMMON_DIR}/stripe.env"
+  if [[ -f "$stripe_env" ]]; then
+    chmod 600 "$stripe_env"
+    chown "${user}:${user}" "$stripe_env"
+  fi
 }
 
 install_git() {
@@ -205,7 +210,9 @@ parse_platform_images() {
   }
   POSTGRES_IMAGE="${POSTGRES_IMAGE:-library/postgres:15-alpine}"
   CACHE_IMAGE="${CACHE_IMAGE:-valkey/valkey:8.1-alpine}"
-  export SALEOR_IMAGE DASHBOARD_IMAGE POSTGRES_IMAGE CACHE_IMAGE
+  DYNAMODB_IMAGE="${DYNAMODB_IMAGE:-amazon/dynamodb-local:3.3.2}"
+  AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.32.0}"
+  export SALEOR_IMAGE DASHBOARD_IMAGE POSTGRES_IMAGE CACHE_IMAGE DYNAMODB_IMAGE AWS_CLI_IMAGE
 }
 
 ensure_public_urls() {
@@ -278,6 +285,34 @@ derive_runtime_urls() {
   export ALLOWED_HOSTS ALLOWED_CLIENT_HOSTS ALLOWED_GRAPHQL_ORIGINS
   export NEXT_PUBLIC_SALEOR_API_URL NEXT_PUBLIC_STOREFRONT_URL DASHBOARD_API_URL
   export SALEOR_PUBLIC_URL EMAIL_URL
+  ensure_stripe_app_urls
+}
+
+regex_escape() {
+  printf '%s' "$1" | sed 's/[][\\.^$*+?{}|()]/\\&/g'
+}
+
+ensure_stripe_app_urls() {
+  local graphql_host
+  if [[ -z "${STRIPE_APP_URL:-}" && -n "${STRIPE_PUBLIC_HOST:-}" ]]; then
+    STRIPE_APP_URL="https://${STRIPE_PUBLIC_HOST}"
+  fi
+  STRIPE_APP_URL="${STRIPE_APP_URL:-https://stripe.heff.industries}"
+  STRIPE_APP_URL="${STRIPE_APP_URL%/}"
+  graphql_host="$(host_from_url "${SALEOR_GRAPHQL_URL:-https://shop.heff.industries/graphql/}")"
+  if [[ -z "${STRIPE_ALLOWED_DOMAIN_PATTERN:-}" ]]; then
+    STRIPE_ALLOWED_DOMAIN_PATTERN="$(regex_escape "$graphql_host")"
+  fi
+  DYNAMODB_IMAGE="${DYNAMODB_IMAGE:-amazon/dynamodb-local:3.3.2}"
+  DYNAMODB_MAIN_TABLE_NAME="${DYNAMODB_MAIN_TABLE_NAME:-heffshop-stripe-main}"
+  AWS_CLI_IMAGE="${AWS_CLI_IMAGE:-amazon/aws-cli:2.32.0}"
+  AWS_REGION="${AWS_REGION:-localhost}"
+  SALEOR_APPS_COMMIT="${SALEOR_APPS_COMMIT:-8ab03458d51e2dd445ebdbcdab192e7244d68582}"
+  STRIPE_APP_VERSION="${STRIPE_APP_VERSION:-2.16.9}"
+  STRIPE_PORT="${STRIPE_PORT:-6020}"
+  export STRIPE_APP_URL STRIPE_ALLOWED_DOMAIN_PATTERN STRIPE_PORT
+  export DYNAMODB_IMAGE DYNAMODB_MAIN_TABLE_NAME AWS_CLI_IMAGE AWS_REGION
+  export SALEOR_APPS_COMMIT STRIPE_APP_VERSION
 }
 
 refresh_derived_urls() {
@@ -292,6 +327,15 @@ refresh_derived_urls() {
   upsert_env_var "$env_file" ALLOWED_HOSTS "$ALLOWED_HOSTS"
   upsert_env_var "$env_file" ALLOWED_CLIENT_HOSTS "$ALLOWED_CLIENT_HOSTS"
   upsert_env_var "$env_file" ALLOWED_GRAPHQL_ORIGINS "$ALLOWED_GRAPHQL_ORIGINS"
+  upsert_env_var "$env_file" STRIPE_PORT "${STRIPE_PORT:-6020}"
+  upsert_env_var "$env_file" STRIPE_APP_URL "$STRIPE_APP_URL"
+  upsert_env_var "$env_file" STRIPE_ALLOWED_DOMAIN_PATTERN "$STRIPE_ALLOWED_DOMAIN_PATTERN"
+  upsert_env_var "$env_file" DYNAMODB_IMAGE "$DYNAMODB_IMAGE"
+  upsert_env_var "$env_file" DYNAMODB_MAIN_TABLE_NAME "$DYNAMODB_MAIN_TABLE_NAME"
+  upsert_env_var "$env_file" AWS_CLI_IMAGE "$AWS_CLI_IMAGE"
+  upsert_env_var "$env_file" AWS_REGION "$AWS_REGION"
+  upsert_env_var "$env_file" SALEOR_APPS_COMMIT "$SALEOR_APPS_COMMIT"
+  upsert_env_var "$env_file" STRIPE_APP_VERSION "$STRIPE_APP_VERSION"
   chmod 600 "$env_file"
 }
 
@@ -306,6 +350,9 @@ HTTP_BIND=${HTTP_BIND:-0.0.0.0}
 STOREFRONT_PORT=${STOREFRONT_PORT}
 API_PORT=${API_PORT}
 DASHBOARD_PORT=${DASHBOARD_PORT}
+STRIPE_PORT=${STRIPE_PORT:-6020}
+STRIPE_APP_URL=${STRIPE_APP_URL}
+STRIPE_ALLOWED_DOMAIN_PATTERN=${STRIPE_ALLOWED_DOMAIN_PATTERN}
 PUBLIC_STOREFRONT_URL=${PUBLIC_STOREFRONT_URL}
 PUBLIC_API_URL=${PUBLIC_API_URL}
 PUBLIC_DASHBOARD_URL=${PUBLIC_DASHBOARD_URL}
@@ -322,6 +369,12 @@ SALEOR_IMAGE=${SALEOR_IMAGE}
 DASHBOARD_IMAGE=${DASHBOARD_IMAGE}
 POSTGRES_IMAGE=${POSTGRES_IMAGE}
 CACHE_IMAGE=${CACHE_IMAGE}
+DYNAMODB_IMAGE=${DYNAMODB_IMAGE}
+DYNAMODB_MAIN_TABLE_NAME=${DYNAMODB_MAIN_TABLE_NAME}
+AWS_CLI_IMAGE=${AWS_CLI_IMAGE}
+AWS_REGION=${AWS_REGION}
+SALEOR_APPS_COMMIT=${SALEOR_APPS_COMMIT}
+STRIPE_APP_VERSION=${STRIPE_APP_VERSION}
 ALLOWED_HOSTS=${ALLOWED_HOSTS}
 ALLOWED_CLIENT_HOSTS=${ALLOWED_CLIENT_HOSTS}
 ALLOWED_GRAPHQL_ORIGINS=${ALLOWED_GRAPHQL_ORIGINS}
@@ -356,6 +409,11 @@ refresh_image_pins() {
   upsert_env_var "$env_file" DASHBOARD_IMAGE "$DASHBOARD_IMAGE"
   upsert_env_var "$env_file" POSTGRES_IMAGE "$POSTGRES_IMAGE"
   upsert_env_var "$env_file" CACHE_IMAGE "$CACHE_IMAGE"
+  upsert_env_var "$env_file" DYNAMODB_IMAGE "${DYNAMODB_IMAGE:-amazon/dynamodb-local:3.3.2}"
+  upsert_env_var "$env_file" AWS_CLI_IMAGE "${AWS_CLI_IMAGE:-amazon/aws-cli:2.32.0}"
+  upsert_env_var "$env_file" DYNAMODB_MAIN_TABLE_NAME "${DYNAMODB_MAIN_TABLE_NAME:-heffshop-stripe-main}"
+  upsert_env_var "$env_file" SALEOR_APPS_COMMIT "${SALEOR_APPS_COMMIT:-8ab03458d51e2dd445ebdbcdab192e7244d68582}"
+  upsert_env_var "$env_file" STRIPE_APP_VERSION "${STRIPE_APP_VERSION:-2.16.9}"
   chmod 600 "$env_file"
 }
 
@@ -380,6 +438,98 @@ ensure_secret_key() {
     SECRET_KEY="$(random_alnum 50)"
   fi
   export SECRET_KEY
+}
+
+stripe_env_get() {
+  env_file_get "${COMMON_DIR}/stripe.env" "$1"
+}
+
+# Stripe SECRET_KEY is generated only when stripe.env has none. Updates never rotate it.
+ensure_stripe_env() {
+  local stripe_env="${COMMON_DIR}/stripe.env"
+  local secret_key aws_id aws_secret
+
+  ensure_stripe_app_urls
+  mkdir -p "$COMMON_DIR"
+
+  if [[ -f "$stripe_env" ]]; then
+    secret_key="$(stripe_env_get SECRET_KEY)"
+    aws_id="$(stripe_env_get AWS_ACCESS_KEY_ID)"
+    aws_secret="$(stripe_env_get AWS_SECRET_ACCESS_KEY)"
+  else
+    secret_key=""
+    aws_id=""
+    aws_secret=""
+  fi
+
+  if [[ -z "$secret_key" ]]; then
+    secret_key="$(openssl rand -hex 32)"
+    msg_ok "Generated Stripe app SECRET_KEY"
+  else
+    msg_ok "Reusing existing Stripe app SECRET_KEY"
+  fi
+  if [[ -z "$aws_id" ]]; then
+    aws_id="$(random_alnum 20)"
+  fi
+  if [[ -z "$aws_secret" ]]; then
+    aws_secret="$(random_alnum 40)"
+  fi
+
+  cat >"$stripe_env" <<EOF
+# Generated on this host. Do not commit. Stripe SECRET_KEY is kept across updates.
+APL=dynamodb
+SECRET_KEY=${secret_key}
+AWS_REGION=${AWS_REGION:-localhost}
+AWS_ACCESS_KEY_ID=${aws_id}
+AWS_SECRET_ACCESS_KEY=${aws_secret}
+AWS_ENDPOINT_URL=http://dynamodb:8000
+DYNAMODB_MAIN_TABLE_NAME=${DYNAMODB_MAIN_TABLE_NAME:-heffshop-stripe-main}
+APP_API_BASE_URL=${STRIPE_APP_URL}
+APP_IFRAME_BASE_URL=${STRIPE_APP_URL}
+ALLOWED_DOMAIN_PATTERN=${STRIPE_ALLOWED_DOMAIN_PATTERN}
+NODE_ENV=production
+PORT=3000
+EOF
+  chmod 600 "$stripe_env"
+}
+
+wait_for_dynamodb() {
+  local _attempt
+  msg_info "Waiting for DynamoDB"
+  for _attempt in $(seq 1 60); do
+    if compose exec -T dynamodb curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000 2>/dev/null | grep -qx 400; then
+      msg_ok "DynamoDB is up"
+      return 0
+    fi
+    sleep 2
+  done
+  msg_error "DynamoDB did not become ready"
+  compose logs --tail 80 dynamodb || true
+  return 1
+}
+
+ensure_dynamodb_table() {
+  msg_info "Ensuring Stripe DynamoDB table exists"
+  INSTALL_DIR="$INSTALL_DIR" "${COMMON_DIR}/bin/ensure-dynamodb-table"
+  msg_ok "Stripe DynamoDB table ready"
+}
+
+compose_build_stripe() {
+  export DOCKER_BUILDKIT=1
+  export COMPOSE_DOCKER_CLI_BUILD=1
+  local interval="${BUILD_HEARTBEAT_SECS:-20}"
+  local progress=quiet
+  if verbose_enabled; then
+    progress=plain
+  else
+    export BUILDKIT_PROGRESS=quiet
+  fi
+  local -a build_cmd=("$CONTAINER_BIN" compose)
+  if [[ "$CONTAINER_BIN" == docker ]]; then
+    build_cmd+=(--progress "$progress")
+  fi
+  build_cmd+=(-f docker-compose.yml --env-file .env.production build "$@" stripe)
+  run_logged "building Stripe app" "$interval" -- "${build_cmd[@]}"
 }
 
 sync_submodules() {
@@ -501,7 +651,8 @@ EOF
   systemctl enable -q --now shop
 
   local cli="${INSTALL_DIR}/install/common/bin/heffshop"
-  chmod +x "$cli" "${COMMON_DIR}/bin/compose-stack" "${INSTALL_DIR}/install/update.sh" \
+  chmod +x "$cli" "${COMMON_DIR}/bin/compose-stack" "${COMMON_DIR}/bin/ensure-dynamodb-table" \
+    "${COMMON_DIR}/bin/ensure-dynamodb-table-inner.sh" "${INSTALL_DIR}/install/update.sh" \
     "${INSTALL_DIR}/install/postinstall.sh" "${INSTALL_DIR}/install/common/saleor-entrypoint.sh" \
     "${INSTALL_DIR}/install/common/health/server.py" 2>/dev/null || true
   ln -sfn "$cli" /usr/local/bin/heffshop
@@ -591,10 +742,14 @@ cleanup_project_docker() {
 bring_up_backend() {
   msg_info "Pulling Saleor images"
   run_logged "pulling images" 10 -- \
-    compose pull api worker dashboard db cache mailpit health postgres-exporter otel-collector node-exporter
+    compose pull api worker dashboard db cache mailpit health postgres-exporter otel-collector node-exporter dynamodb
   msg_ok "Images pulled"
-  msg_info "Starting database and cache"
-  compose up -d db cache mailpit
+  msg_info "Preparing DynamoDB volume permissions"
+  compose --profile init run --rm --no-deps dynamodb-volume-init
+  msg_info "Starting database, cache, and DynamoDB"
+  compose up -d db cache mailpit dynamodb
+  wait_for_dynamodb
+  ensure_dynamodb_table
   run_migrate
   ensure_superuser
   maybe_populatedb
@@ -613,6 +768,7 @@ deploy_stack() {
   ensure_secret_key
   ensure_rsa_key
   write_env_file "$env_file"
+  ensure_stripe_env
   harden_install_perms
 
   cd "$compose_dir" || return 1
@@ -626,7 +782,11 @@ deploy_stack() {
   compose_build_storefront "$@"
   msg_ok "Built storefront image"
 
-  msg_info "Starting storefront"
+  msg_info "Building Stripe app 2.16.9 (may take several minutes)"
+  compose_build_stripe "$@"
+  msg_ok "Built Stripe app image"
+
+  msg_info "Starting storefront and Stripe"
   compose up -d --remove-orphans
   msg_ok "Stack running — shop ${HTTP_BIND:-0.0.0.0}:${STOREFRONT_PORT}"
 
@@ -657,6 +817,7 @@ rebuild_storefront() {
   source "${compose_dir}/.env.production"
   set +a
   wait_for_api
+  ensure_stripe_env
   msg_info "Rebuilding storefront for SALEOR_GRAPHQL_URL=${SALEOR_GRAPHQL_URL}"
   compose_build_storefront "$@"
   compose up -d --remove-orphans
@@ -691,12 +852,17 @@ update_stack() {
   # shellcheck disable=SC1091
   source "${compose_dir}/.env.production"
   set +a
+  ensure_stripe_env
+  harden_install_perms
 
   bring_up_backend
 
   msg_info "Building storefront image (Next.js — may take several minutes)"
   compose_build_storefront "$@"
   msg_ok "Built storefront image"
+  msg_info "Building Stripe app 2.16.9 (may take several minutes)"
+  compose_build_stripe "$@"
+  msg_ok "Built Stripe app image"
   compose up -d --remove-orphans
   if [[ ${EUID:-0} -eq 0 ]]; then
     install_systemd

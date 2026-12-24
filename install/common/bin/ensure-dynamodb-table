@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Create the Stripe DynamoDB table if missing. Does not drop or recreate it.
+# Talks to dynamodb:8000 on the Compose network. DynamoDB is not published.
+set -euo pipefail
+
+INSTALL_DIR="${INSTALL_DIR:-/opt/heff-shop}"
+COMMON_DIR="${INSTALL_DIR}/install/common"
+ENV_FILE="${COMMON_DIR}/.env.production"
+STRIPE_ENV="${COMMON_DIR}/stripe.env"
+
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "Missing ${ENV_FILE}" >&2
+  exit 1
+fi
+if [[ ! -f "$STRIPE_ENV" ]]; then
+  echo "Missing ${STRIPE_ENV}" >&2
+  exit 1
+fi
+
+# shellcheck disable=SC1091
+source "${INSTALL_DIR}/scripts/lib/container.sh"
+require_container
+
+cd "$COMMON_DIR"
+"$CONTAINER_BIN" compose -f docker-compose.yml --env-file .env.production \
+  --profile init run --rm --no-deps dynamodb-init

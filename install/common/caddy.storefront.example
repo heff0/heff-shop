@@ -10,6 +10,12 @@
 #     reverse_proxy LXC_LAN_HOST:3000
 # }
 #
+# STRIPE_PUBLIC_HOST {
+#     reverse_proxy LXC_LAN_HOST:6020
+# }
+#
+# Do not proxy DynamoDB. It stays unpublished on the shop Compose network.
+#
 # GRAPHQL_PUBLIC_HOST {
 #     # GraphQL plus media/thumbnail paths Saleor returns in GraphQL responses.
 #     @saleor_public path /graphql /graphql/* /media/* /thumbnail/*

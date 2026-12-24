@@ -24,15 +24,15 @@ VERBOSE=yes bash -c "$(curl -fsSL https://raw.githubusercontent.com/heff0/heff-s
 heffshop --update
 ```
 
-`heffshop --update` uses the same quiet progress for migrations and the storefront rebuild. Full logs: `heffshop --update --verbose` or `VERBOSE=yes heffshop --update`.
+`heffshop --update` uses the same quiet progress for migrations, the storefront rebuild, and the Stripe app rebuild. Full logs: `heffshop --update --verbose` or `VERBOSE=yes heffshop --update`.
 
-CI on `main` bumps Saleor submodule pointers from upstream. After that lands, run `heffshop --update` (or enable `heffshop --autoupdate enable`) so the CT checks out the new pins, refreshes image tags from `saleor-platform`, migrates, and rebuilds the storefront. Submodule **contents** are not edited in this repo.
+CI on `main` bumps Saleor submodule pointers from upstream. After that lands, run `heffshop --update` (or enable `heffshop --autoupdate enable`) so the CT checks out the new pins, refreshes image tags from `saleor-platform`, migrates, rebuilds the storefront and Stripe app, starts unpublished DynamoDB, and creates the Stripe table if it is missing. Submodule **contents** are not edited in this repo. Updates keep `heffshop-dynamodb` and do not rotate the Stripe `SECRET_KEY`.
 
 ## What stays off this LXC
 
 | Piece | Where it lives | Hookup |
 |-------|----------------|--------|
-| Caddy | Existing Caddy host | Reverse-proxy the **storefront** to `LXC_LAN_HOST:3000` and **GraphQL** (plus `/media/` and `/thumbnail/`) to `LXC_LAN_HOST:8000`. Example: [`install/common/caddy.storefront.example`](../install/common/caddy.storefront.example) |
+| Caddy | Existing Caddy host | Reverse-proxy the **storefront** to `LXC_LAN_HOST:3000`, **GraphQL** (plus `/media/` and `/thumbnail/`) to `LXC_LAN_HOST:8000`, and the **Stripe app** to `LXC_LAN_HOST:6020`. Do not proxy DynamoDB. Example: [`install/common/caddy.storefront.example`](../install/common/caddy.storefront.example) |
 | Cloudflare tunnel | Existing tunnel host | Point the tunnel at Caddy for the public storefront and GraphQL hosts. Do not install `cloudflared` here |
 | Homarr | Existing dashboard | Add a tile for the public storefront URL (and optional LAN dashboard URL) |
 | Uptime Kuma | Existing monitor | HTTP checks — [`install/common/uptime-kuma.example.md`](../install/common/uptime-kuma.example.md). No push heartbeat |
@@ -41,10 +41,36 @@ CI on `main` bumps Saleor submodule pointers from upstream. After that lands, ru
 
 ## Public vs LAN
 
-- **Public:** storefront and Saleor GraphQL, through Cloudflare → existing Caddy → this LXC
-- **LAN:** dashboard `:9000`, API routes other than GraphQL/media, health `:9080`, metrics `:9100` / `:8889` / `:9187`
+- **Public:** storefront, Saleor GraphQL, and the Stripe app host, through Cloudflare → existing Caddy → this LXC
+- **LAN:** dashboard, API routes other than GraphQL/media, health `:9080`, metrics `:9100` / `:8889` / `:9187`
+- **Unpublished:** Postgres, Valkey, and DynamoDB. Stripe reaches DynamoDB at `http://dynamodb:8000` on the Compose network.
 
-Public storefront domain, public GraphQL host, and LAN hostnames are still unnamed. Until they are set, install defaults to `http://<ct-ip>:<port>`.
+Named hosts:
+
+- GraphQL: `https://shop.heff.industries/graphql/`
+- Dashboard: `https://saleor.heff.industries`
+- Stripe app: `https://stripe.heff.industries`
+
+## Stripe app and DynamoDB
+
+The official Saleor Stripe app `2.16.9` runs in Compose as `heffshop-stripe` and is published on `:6020` for Caddy. DynamoDB Local runs as `heffshop-dynamodb` with named volume `heffshop-dynamodb` and a persistent `-dbPath`. DynamoDB has no host port.
+
+`APL=dynamodb` and `AWS_ENDPOINT_URL=http://dynamodb:8000`. Install and `heffshop --update` start DynamoDB and create table `heffshop-stripe-main` (`PK`/`SK`) if it is missing. Updates never drop that table or volume.
+
+Secrets:
+
+- Saleor secrets stay in `install/common/.env.production` (`600`)
+- Stripe `SECRET_KEY` and dummy DynamoDB Local AWS keys stay in `install/common/stripe.env` (`600`)
+- `SECRET_KEY` is generated only when `stripe.env` has none. Updates reuse it.
+
+`pg_dump` does not include DynamoDB. Keep Proxmox CT backups of this LXC so the Docker volume is retained.
+
+After this change is merged, on the shop CT:
+
+1. Stop any old extra Stripe container that still binds `:6020`.
+2. If existing Stripe channel configs must stay decryptable, keep the live Stripe `SECRET_KEY`. The currently installed `heffshop --update` is loaded before the pull, so the first update may stop when Compose first sees Stripe. If that happens, write `install/common/stripe.env` with the live `SECRET_KEY` (mode `600`) before running `heffshop --update` again. If `stripe.env` has no `SECRET_KEY`, the new scripts generate one and old encrypted rows cannot be read.
+3. Run `heffshop --update` until it finishes. The new scripts start unpublished DynamoDB, keep `heffshop-dynamodb`, create the table if missing, and build Stripe `2.16.9`.
+4. Confirm the CT has no DynamoDB host listener. Reinstall the app from `https://stripe.heff.industries/api/manifest` against `https://shop.heff.industries/graphql/` if APL data is empty.
 
 ## GraphQL URL (`SALEOR_GRAPHQL_URL`)
 
@@ -97,4 +123,4 @@ Optional aggregate: `GET /healthz` on `:9080`.
 1. **Database dumps** on this CT: `heffshop-dump.timer` runs `install/common/bin/dump-db` (default `03:15` UTC). Files land in `DUMP_DIR` (default `/var/backups/heffshop`). Change `DUMP_DIR`, `DUMP_KEEP_DAYS`, and `DUMP_ONCALENDAR` in `install/common/backups.env` when storage is named. That file wins over `.env.production`. After a schedule change, re-run `heffshop --update` as root so the timer is rewritten. Manual: `heffshop --dump`.
 2. **Proxmox CT backups** (`vzdump` / backup job) for the whole LXC, including dump files if they stay on the CT disk.
 
-Keep `secrets/rsa.pem` and `.env.production` with those backups. Postgres is not published off the Compose network.
+Keep `secrets/rsa.pem`, `.env.production`, and `stripe.env` with those backups. Postgres and DynamoDB are not published off the Compose network.
