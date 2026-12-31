@@ -86,6 +86,10 @@ SALEOR_GRAPHQL_URL=https://GRAPHQL_PUBLIC_HOST/graphql/
 
 Public browsers then talk to GraphQL through the existing Caddy and Cloudflare hosts. Caddy and `cloudflared` are not installed in this LXC.
 
+### Public dashboard and CORS
+
+If the Saleor dashboard is published through Caddy/Cloudflare (for example `https://saleor.heff.industries/`), set `PUBLIC_DASHBOARD_URL` explicitly in `install/common/.env.production`. `heffshop --update` derives `ALLOWED_GRAPHQL_ORIGINS` from the public storefront, dashboard, and API URLs. Any extra public storefront or app origins (for example `https://shop.heff.tv`, `https://stageastuff.com`, `https://stripe.heff.industries`) must be listed in `EXTRA_GRAPHQL_ORIGINS` so browser calls to GraphQL are not blocked by CORS. If editing the env file manually, keep `ALLOWED_GRAPHQL_ORIGINS` and `EXTRA_GRAPHQL_ORIGINS` in sync and recreate `heffshop-api` and `heffshop-worker`.
+
 Switch later by editing `SALEOR_GRAPHQL_URL` and rebuilding the storefront. No other code change is required:
 
 ```bash
