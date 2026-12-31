@@ -1,5 +1,13 @@
 # Staging and production environments (as code)
 
+> **Status / production reference:** this is the env-as-code change on
+> `hefftv/heff-shop` branch `heff/stripe-live-readiness` (PR #4,
+> <https://github.com/heff0/heff-shop/pull/4>) and is **not merged yet**.
+> Production host config, gates, cutover sequence, and High-8/High-9 checklists
+> live in the private `hefftv/saleor-ship` repo
+> (`docs/production-cutover-plan.md`, `hosts/heffshop-prod/`). Do not apply old
+> scratch patches to production; pin reviewed commits/images instead.
+
 Both environments are defined by checked-in profiles in this directory and
 rendered into the runtime env files used by the Docker Compose stacks:
 
@@ -92,43 +100,62 @@ if [[ ! -s install/common/secrets/rsa.pem ]]; then
   chmod 400 install/common/secrets/rsa.pem
 fi
 
+# Start only the main Saleor stack services. The base compose file still has
+# legacy `stripe` and main-stack `dynamodb` services; production/staging use the
+# separate deploy/stripe-app stack below, so do NOT start those legacy services
+# unless you intentionally want them (avoid duplicate containers/volumes/port
+# 6020).
 docker compose -f install/common/docker-compose.yml \
-  --env-file install/common/.env.production up -d --build
+  --env-file install/common/.env.production up -d --build \
+  api worker dashboard storefront health postgres-exporter otel-collector \
+  node-exporter db cache mailpit
 ```
 
 The RSA key must be unique per environment and kept with backups. Ports:
 storefront `3000`, GraphQL/API `8000`, dashboard `9000`, health `9080`,
-metrics `9100`/`8889`/`9187`. Expose only through Caddy/Cloudflare; firewall
-direct origin access.
+metrics `9100`/`8889`/`9187`; the media volume is served on `8002` by the host
+media service (see `hefftv/saleor-ship` `hosts/heffshop-prod/`). Expose only
+through Caddy/Cloudflare; firewall direct origin access.
 
 ## 4. Deploy the Stripe app stack
 
-The Stripe app source lives in the patched `/opt/saleor-apps` checkout
-(`SALEOR_APPS_DIR`), not in this repo. Apply the repo's `saleor-apps` patches,
-then build the app once. Keep `APL=file` auth data outside the repo:
+The patched Stripe app source lives in a clean, pinned `hefftv/apps` checkout
+built into an immutable image with `deploy/stripe-app/Dockerfile`. The running
+stack does **not** bind-mount a source working tree; only the APL file is
+mounted. Runtime secrets/config come from `deploy/stripe-app/.env.stripe`
+(rendered by `render-environment.sh`).
+
+Prepare an empty APL file outside the repo (mode `600`; must be 0 bytes before
+fresh app registration):
 
 ```bash
 sudo install -d -m 700 "${SALEOR_APPS_DATA_DIR:-/opt/saleor-apps-data/stripe}"
 sudo touch "${SALEOR_APPS_DATA_DIR:-/opt/saleor-apps-data/stripe}/.saleor-app-auth.json"
 sudo chmod 600 "${SALEOR_APPS_DATA_DIR:-/opt/saleor-apps-data/stripe}/.saleor-app-auth.json"
+test ! -s "${SALEOR_APPS_DATA_DIR:-/opt/saleor-apps-data/stripe}/.saleor-app-auth.json"
 ```
 
+Build and pin the image from a clean checkout at the reviewed commit (on
+production use `hefftv/saleor-ship` `hosts/heffshop-prod/scripts/build-stripe-image.sh`,
+which checks the commit/label and writes `/etc/heff-shop/stripe-app-image.env`):
 
 ```bash
-docker run --rm \
-  -v "${SALEOR_APPS_DIR:-/opt/saleor-apps}:/app" \
-  -w /app/apps/stripe \
-  node:24-bookworm \
-  bash -lc 'corepack enable && corepack pnpm install --frozen-lockfile && ./node_modules/.bin/next build'
+# <apps-src> is a clean checkout of the pinned hefftv/apps commit
+docker build --build-arg APP_COMMIT=<sha> \
+  -f deploy/stripe-app/Dockerfile \
+  -t hefftv/saleor-apps-stripe:<short-sha> \
+  <apps-src>
 ```
 
-Then start DynamoDB, initialize the table, and start the app (use the same
-`--env-file` so Compose interpolation sees `SALEOR_APPS_DIR`, `STRIPE_APP_PORT`,
-and the bind address):
+Provide `STRIPE_APP_IMAGE` to Compose (environment variable or an env file), then
+start DynamoDB, initialize the table, and start the app (use the same
+`--env-file` so Compose interpolation sees `SALEOR_APPS_DATA_DIR`,
+`STRIPE_APP_PORT`, and the bind address):
 
 ```bash
+export STRIPE_APP_IMAGE=hefftv/saleor-apps-stripe:<short-sha>
 docker compose -f deploy/stripe-app/docker-compose.yml \
-  --env-file deploy/stripe-app/.env.stripe up -d dynamodb
+  --env-file deploy/stripe-app/.env.stripe up -d --wait dynamodb
 docker compose -f deploy/stripe-app/docker-compose.yml \
   --env-file deploy/stripe-app/.env.stripe run --rm stripe-init
 docker compose -f deploy/stripe-app/docker-compose.yml \
@@ -142,9 +169,13 @@ is on the same host, otherwise firewall the origin port). `/api/manifest`,
 the UI stays Access-gated.
 
 Generate the Saleor app installation in the dashboard after DNS/TLS are live.
-Stripe API keys (test for staging, live for production) are entered through
-the Stripe app configuration UI and encrypted in DynamoDB; they are not part
-of these env files.
+Stripe API keys (test for staging, live for production) are entered through the
+Stripe app configuration UI and encrypted in DynamoDB; they are not part of
+these env files. On a fresh production install, complete the
+`hefftv/saleor-ship` `docs/production-cutover-plan.md` gates (fresh empty
+DynamoDB/APL, High-9 live scopes/API version/webhook + v2 thin destination
+distinct secrets, High-8 active live connected account per channel) before
+enabling checkout.
 
 ## 5. Seed optional `hefftv` subscription products
 
@@ -160,7 +191,8 @@ python3 scripts/seed-hefftv-subscriptions.py install/common/.env.production
 
 It reads `SALEOR_GRAPHQL_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` from the
 rendered env file. Skip this step if staging/production should not seed the
-subscription catalog yet.
+subscription catalog yet. Seed only after the `hefftv` channel exists and the
+owner approves production catalog seeding.
 
 ## 6. Infrastructure hooks (outside this repo)
 
