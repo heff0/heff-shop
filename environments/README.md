@@ -81,7 +81,10 @@ that account exists. It derives and writes, at mode `0600`:
 
 - `install/common/.env.production` — all public URLs, CORS allowlists,
   `PUBLIC_DASHBOARD_URL`, `EXTRA_GRAPHQL_ORIGINS`, image tags from the
-  `saleor-platform` submodule, and secrets for the main stack.
+  `saleor-platform` submodule, and secrets for the main stack. Rendered env
+  files are chowned to `heffshop` (mode `0600`) when that service user exists;
+  production systemd units run as `User=heffshop` and must be able to read
+  them (preflight checks this). `production.secrets` stays root-only `0600`.
 - `deploy/stripe-app/.env.stripe` — Stripe app env, including an anchored
   `ALLOWED_DOMAIN_PATTERN` derived from `SALEOR_GRAPHQL_URL`, and the app's
   `SECRET_KEY` from `STRIPE_APP_SECRET_KEY`.
@@ -108,7 +111,9 @@ fi
 docker compose -f install/common/docker-compose.yml \
   --env-file install/common/.env.production up -d --build \
   api worker dashboard storefront health postgres-exporter otel-collector \
-  node-exporter db cache mailpit
+  node-exporter db cache
+# Add `mailpit` only for environments using Mailpit (e.g., staging).
+# Production uses real Stalwart SMTPS and does not start mailpit.
 ```
 
 The RSA key must be unique per environment and kept with backups. Ports:
